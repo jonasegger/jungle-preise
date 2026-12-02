@@ -934,14 +934,15 @@ def melden(angebote):
     gemeldet = []
     if GEMELDET_DATEI.exists():
         gemeldet = GEMELDET_DATEI.read_text(encoding="utf-8").splitlines()
+    # ältere Einträge hatten die Form "link|preis" -> nur den Link vergleichen
+    gemeldet = list(dict.fromkeys(z.split("|")[0] for z in gemeldet if z.strip()))
     schon = set(gemeldet)
     neu = []
     for a in angebote:
         if not meldewuerdig(a):
             continue
-        # Sofortkauf: erneut melden, wenn der Preis sinkt; Auktion: einmal (kurz vor Ende)
-        kennung = (f'{a["link"].split("?")[0]}|Auktion' if a.get("auktion")
-                   else f'{a["link"].split("?")[0]}|{round(a["gesamt_usd"] or a["gesamt"])}')
+        # jedes Angebot nur einmal melden (auch wenn der Preis später sinkt)
+        kennung = a["link"].split("?")[0]
         if kennung not in schon:
             schon.add(kennung)
             gemeldet.append(kennung)
