@@ -57,6 +57,7 @@ EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
 PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricecharting.com (Webseite)
 FANATICS_AKTIV = True
+FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
 FANATICS_ALLE_STUNDEN = 4       # Fanatics nur alle 4 Stunden abfragen (spart ReefAPI-Credits)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
 
@@ -618,12 +619,14 @@ def fanatics_auswerten(row, median):
             pass
         gebote = row.get("bid_count")
         typ = (f"{typ_roh.capitalize()}-Auktion (aktuelles Gebot{', ' + str(gebote) + ' Gebote' if gebote else ''}, "
-               f"zzgl. Aufgeld), endet {ende}")
+               f"Gesamt inkl. {FANATICS_AUFGELD:.0%} Aufgeld), endet {ende}")
     else:
         preis = row.get("buy_now_price_usd") or row.get("price_usd")
         typ = "Buy Now" + (" / Preisvorschlag" if row.get("allow_offers") else "")
     preis = float(preis or 0)
-    prozent = preis / median * 100 if (preis and median) else None
+    # Auktionen: Käufer zahlt Gebot + Aufgeld -> erst damit mit Verkaufspreisen vergleichbar
+    gesamt = round(preis * (1 + FANATICS_AUFGELD), 2) if typ_roh in ("weekly", "premier") else preis
+    prozent = gesamt / median * 100 if (gesamt and median) else None
     hinweis = []
     if row.get("great_price"):
         hinweis.append("Fanatics: Great Price")
@@ -633,7 +636,7 @@ def fanatics_auswerten(row, median):
         hinweis.append("kein internationaler Versand")
     return {"quelle": "Fanatics", "auktion": typ_roh in ("weekly", "premier"), "ende_dt": ende_dt,
             "titel": row.get("title", ""), "preis": preis, "versand": None,
-            "versand_text": "Vault", "gesamt": preis, "waehrung": "USD", "gesamt_usd": preis,
+            "versand_text": "Vault", "gesamt": gesamt, "waehrung": "USD", "gesamt_usd": gesamt,
             "prozent": prozent, "typ": typ, "verkaeufer": " · ".join(hinweis), "link": row.get("url", "")}
 
 
