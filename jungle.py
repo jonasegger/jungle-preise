@@ -51,8 +51,8 @@ VERGLEICH = "letzte_verkaeufe"  # Vergleichswert für Angebote:
                                 #   "letzte_verkaeufe" = Mittel der letzten VERGLEICH_ANZAHL PSA-9-Verkäufe
                                 #   "letzter_verkauf"  = nur der neueste bekannte Verkauf
                                 #   "median" = PokeInvest-Median 90 Tage, "pricecharting" = PriceCharting-Wert
-VERGLEICH_ANZAHL = 3            # bei "letzte_verkaeufe": so viele der neuesten Verkäufe
-VERGLEICH_MITTEL = "durchschnitt"   # "durchschnitt" oder "median"
+VERGLEICH_ANZAHL = 5            # bei "letzte_verkaeufe": so viele der neuesten Verkäufe
+VERGLEICH_MITTEL = "median"     # "median" (robust gegen Ausreißer) oder "durchschnitt"
 # Alle drei lassen sich ohne Code-Änderung überschreiben: GitHub -> Settings -> Secrets and variables
 # -> Actions -> Reiter "Variables": VERGLEICH, VERGLEICH_ANZAHL, VERGLEICH_MITTEL
 MELDEN_UNTER_PROZENT = 100      # Issue nur für Angebote UNTER diesem % des Vergleichswerts
@@ -68,12 +68,18 @@ FANATICS_CREDITS_RESERVE = 20   # so viele Credits bleiben sicherheitshalber üb
 FANATICS_SUCHEN = ("jungle 1st edition holo",)   # Suchbegriffe (je Begriff mind. 1 Abfrage)
 FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
-# eBay-Verkäufe (verkaufte Artikel) über OpenWeb Ninja – Gratis-Plan: 100 Anfragen/Monat, harte Grenze
-EBAY_VERKAUFT_AKTIV = True
-EBAY_VERKAUFT_SUCHEN = ("jungle 1st edition holo psa 9",)   # 1 Anfrage je Begriff und Seite
-EBAY_VERKAUFT_SEITEN = 1        # je 60 Verkäufe, neueste zuerst
-EBAY_VERKAUFT_MAX_MONAT = 90    # Sicherheitsgrenze (Gratis-Plan: 100)
-EBAY_VERKAUFT_MAX_TAG = 2       # höchstens so viele Läufe pro Tag (täglicher Lauf + 1x manuell)
+# Neue Verkäufe (alle 16 Karten, PSA 9) – beide Dienste im Gratis-Plan:
+#   CompsAPI:     eBay-Verkäufe am selben Tag, mit echtem Best-Offer-Preis (100 Anfragen/Monat)
+#   The Card API: Fanatics Collect, Goldin u. a., ca. 1 Tag Verzögerung (2.000 Zeilen/Tag)
+VERKAEUFE_SUCHE = "jungle 1st edition holo psa 9"
+COMPS_AKTIV = True
+COMPS_TAGE = 4                  # täglich die letzten 4 Tage abfragen (überbrückt ausgefallene Läufe)
+COMPS_START_TAGE = 120          # beim allerersten Lauf: so weit zurück auffüllen
+COMPS_MAX_MONAT = 90            # Sicherheitsgrenze (Gratis-Plan: 100 Anfragen/Monat)
+COMPS_MAX_TAG = 4               # höchstens so viele Anfragen pro Tag
+CARDAPI_AKTIV = True
+CARDAPI_TAGE = 7
+CARDAPI_START_TAGE = 120
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
 
@@ -125,9 +131,11 @@ REEF_CREDITS_DATEI = DATEN / "reef_credits.txt"   # mitgezählte ReefAPI-Credits
 FANATICS_AUS_DATEI = DATEN / "fanatics_aus.txt"     # existiert -> Fanatics bleibt abgeschaltet
 HINWEIS_DATEI = BERICHT / "hinweis.md"              # einmaliger Hinweis (Workflow macht ein Issue daraus)
 REEF_CREDITS_PRO_ABFRAGE = 2
-OWN_URL = "https://api.openwebninja.com/real-time-ebay-data/search"
-OWN_ZAEHLER = DATEN / "ebay_verkauft_anfragen.json"   # mitgezählte OpenWeb-Ninja-Anfragen
-EBAY_VERKAUFT_QUELLE = "eBay (sofort)"               # Quelle in verkaeufe_psa9.csv
+COMPS_URL = "https://api.compsapi.com/v1/sold"
+COMPS_ZAEHLER = DATEN / "compsapi_anfragen.json"     # mitgezählte CompsAPI-Anfragen
+CARDAPI_URL = "https://www.thecardapi.com/api/v1/market/sales"
+CARDAPI_STAND = DATEN / "cardapi_stand.txt"          # Tag des letzten erfolgreichen Abrufs
+VERKAUF_AUSSCHLUSS = ["signed", "autograph", "auto ", "/dna", "dna auto", "qualifier", " oc", "(oc)", "mc)", "(st)"]
 PC_BASIS = "https://www.pricecharting.com"
 PC_CSV = DATEN / "pricecharting.csv"
 PC_VERKAEUFE_CSV = DATEN / "verkaeufe_psa9.csv"
@@ -307,13 +315,14 @@ def preise_lauf(key):
             pricecharting_lauf(tag)
         except Exception as e:
             print(f"PriceCharting fehlgeschlagen: {e}", file=sys.stderr)
-    if EBAY_VERKAUFT_AKTIV:
-        print()
-        try:
-            ebay_verkauft_lauf(tag)
-        except Exception as e:
-            print(f"eBay-Verkäufe fehlgeschlagen: {e}", file=sys.stderr)
-            zusammenfassung(f"**eBay-Verkäufe fehlgeschlagen:** {md(str(e))}")
+    for aktiv, name, lauf in ((COMPS_AKTIV, "CompsAPI", comps_lauf), (CARDAPI_AKTIV, "The Card API", cardapi_lauf)):
+        if aktiv:
+            print()
+            try:
+                lauf(tag)
+            except Exception as e:
+                print(f"{name} fehlgeschlagen: {e}", file=sys.stderr)
+                zusammenfassung(f"**{name} fehlgeschlagen:** {md(str(e))}")
     preis_zusammenfassung(tag)
     return code
 
@@ -440,9 +449,7 @@ def pricecharting_lauf(tag):
         print(f"PriceCharting: für {tag} schon gespeichert.")
         return
     alle_verkaeufe = pc_csv_lesen(PC_VERKAEUFE_CSV)
-    sofort = {z["ID"] for z in alle_verkaeufe if z["Quelle"] == EBAY_VERKAUFT_QUELLE}
-    bekannte = {z["ID"] for z in alle_verkaeufe} - sofort
-    ersetzen = {}
+    bekannte = {z["ID"] for z in alle_verkaeufe}
 
     s = requests.Session()
     s.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -467,137 +474,201 @@ def pricecharting_lauf(tag):
                       neuester.get("datum", ""),
                       "" if not v else f"{neuester['preis']:.2f}", len(v), url])
         for x in v:
-            if x["id"] not in bekannte:
-                bekannte.add(x["id"])
-                zeile = [x["datum"], nr, name, "PSA 9", f"{x['preis']:.2f}",
-                         "" if x["gelistet"] is None else f"{x['gelistet']:.2f}",
-                         "ja" if x["best_offer"] else "", x["quelle"], x["titel"],
-                         x["link"], x["id"], tag]
-                if x["id"] in sofort:        # schon von der eBay-Verkaufssuche -> mit echtem Preis ersetzen
-                    ersetzen[x["id"]] = zeile
-                else:
-                    neue_verkaeufe.append(zeile)
+            if x["id"] in bekannte or doppelt(nr, x["datum"], x["preis"], x["quelle"], alle_verkaeufe):
+                continue
+            bekannte.add(x["id"])
+            neue_verkaeufe.append([x["datum"], nr, name, "PSA 9", f"{x['preis']:.2f}",
+                                   "" if x["gelistet"] is None else f"{x['gelistet']:.2f}",
+                                   "ja" if x["best_offer"] else "", x["quelle"], x["titel"],
+                                   x["link"], x["id"], tag])
         if i < len(offen) - 1:
             time.sleep(PC_PAUSE)
 
     pc_csv_anhaengen(PC_CSV, PC_SPALTEN, werte)
-    if ersetzen:
-        verkaeufe_ersetzen(ersetzen)
-        print(f"PriceCharting: {len(ersetzen)} eBay-Verkäufe mit echtem Preis aktualisiert.")
     neue_verkaeufe.sort(key=lambda z: z[0])
     pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neue_verkaeufe)
     print(f"\nPriceCharting gespeichert: {len(werte)} Karten, {len(neue_verkaeufe)} neue PSA-9-Verkäufe.")
 
 
-def verkaeufe_ersetzen(ersetzen):
-    """Zeilen in verkaeufe_psa9.csv (per ID) durch neue Werte ersetzen."""
-    zeilen = pc_csv_lesen(PC_VERKAEUFE_CSV)
-    with open(PC_VERKAEUFE_CSV, "w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f, delimiter=";")
-        w.writerow(PC_VERKAUF_SPALTEN)
-        for z in zeilen:
-            w.writerow(ersetzen.get(z["ID"]) or [z.get(sp, "") for sp in PC_VERKAUF_SPALTEN])
+# ------------------------------------------------------------------ Neue Verkäufe (CompsAPI, The Card API)
+def quelle_familie(q):
+    return (q or "").strip().split(" ")[0].lower()      # "Fanatics Collect" -> "fanatics"
 
 
-# ------------------------------------------------------------------ eBay-Verkäufe (OpenWeb Ninja)
-MONATE = {m: i for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
-
-
-def own_key():
-    return os.environ.get("OPENWEBNINJA_API_KEY", "").strip() or None
-
-
-def own_zaehler():
+def doppelt(nr, datum, preis, quelle, bestehende):
+    """Derselbe Verkauf aus einer anderen Quelle? (gleiche Karte, gleiche Plattform, ±1 Tag, ±1 %)"""
     try:
-        z = json.loads(OWN_ZAEHLER.read_text(encoding="utf-8"))
+        d = dt.date.fromisoformat(datum[:10])
+        preis = float(preis)
+    except (ValueError, TypeError):
+        return False
+    fam = quelle_familie(quelle)
+    for z in bestehende:
+        if str(z.get("Nr")) != str(nr) or quelle_familie(z.get("Quelle")) != fam or not z.get("Preis_USD"):
+            continue
+        try:
+            if (abs((dt.date.fromisoformat(z["Verkaufsdatum"][:10]) - d).days) <= 1
+                    and abs(float(z["Preis_USD"]) - preis) <= max(1.0, preis * 0.01)):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def verkauf_karte(titel, card_number=None, grader=None, grade=None, sprache=None, first_edition=None):
+    """Welche der 16 Holo-Karten ist das (nur PSA 9, 1st Edition, Englisch)? -> (nr, name) oder None"""
+    t = f" {titel.lower()} "
+    if any(w in t for w in VERKAUF_AUSSCHLUSS):
+        return None
+    if grader and str(grader).upper() != "PSA":
+        return None
+    if grade not in (None, "") and str(grade).replace(".0", "") != "9":
+        return None
+    if first_edition is False:
+        return None
+    if sprache and str(sprache).lower() not in ("en", "english", "eng"):
+        return None
+    nummer = None
+    m = re.match(r"\s*0?(\d{1,2})\b", str(card_number or ""))
+    if m:
+        nummer = int(m.group(1))
+    for nr, name, _ in KARTEN:
+        if nummer is not None and nummer != nr:
+            continue
+        if grader is None:
+            if titel_passt(titel, nr, name, "PSA", "9"):
+                return nr, name
+        elif karte_passt(titel, nr, name):
+            return nr, name
+    return None
+
+
+def verkaeufe_speichern(neu, quelle_name):
+    neu.sort(key=lambda x: x[0])
+    pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neu)
+    for x in neu:
+        bo = " (Best Offer)" if x[6] == "ja" else ""
+        print(f"  {x[0]}  #{x[1]:<2} {x[2]:<11} {geld(x[4]):>10}{bo}  {x[7]}")
+    print(f"{quelle_name}: {len(neu)} neue PSA-9-Verkäufe gespeichert.")
+
+
+def comps_zaehler():
+    try:
+        z = json.loads(COMPS_ZAEHLER.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         z = {}
     monat, tag = jetzt().strftime("%Y-%m"), heute()
     if z.get("monat") != monat:
-        z = {"monat": monat, "anzahl": 0, "tag": tag, "laeufe_heute": 0, "gesamt": z.get("gesamt", 0)}
+        z.update(monat=monat, anzahl=0)
     if z.get("tag") != tag:
-        z["tag"], z["laeufe_heute"] = tag, 0
+        z.update(tag=tag, heute=0)
+    z.setdefault("gesamt", 0)
     return z
 
 
-def own_zaehler_speichern(z):
-    DATEN.mkdir(exist_ok=True)
-    OWN_ZAEHLER.write_text(json.dumps(z, indent=1) + "\n", encoding="utf-8")
-
-
-def verkauft_datum(caption):
-    """'Sold  Nov 30, 2026' -> '2026-11-30'"""
-    m = re.search(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})", caption or "")
-    if not m or m.group(1).lower() not in MONATE:
-        return None
-    return f"{m.group(3)}-{MONATE[m.group(1).lower()]:02d}-{int(m.group(2)):02d}"
-
-
-def ebay_verkauft_lauf(tag):
-    """Neue PSA-9-Verkäufe direkt von eBay (verkaufte Artikel, neueste zuerst) -> verkaeufe_psa9.csv.
-    Ohne eBay-Konto. Bei Best-Offer-Verkäufen ist nur der Angebotspreis bekannt (Obergrenze);
-    PriceCharting ersetzt ihn später durch den echten Preis."""
-    key = own_key()
+def comps_lauf(tag):
+    """eBay-Verkäufe über CompsAPI (Gratis-Plan, 100 Anfragen/Monat): echte Best-Offer-Preise, am selben Tag."""
+    key = os.environ.get("COMPSAPI_KEY", "").strip()
     if not key:
-        print("eBay-Verkäufe: Secret OPENWEBNINJA_API_KEY fehlt -> übersprungen.")
+        print("CompsAPI: Secret COMPSAPI_KEY fehlt -> übersprungen.")
         return
-    z = own_zaehler()
-    anfragen = len(EBAY_VERKAUFT_SUCHEN) * EBAY_VERKAUFT_SEITEN
-    if z["laeufe_heute"] >= EBAY_VERKAUFT_MAX_TAG:
-        print(f"eBay-Verkäufe: heute schon {z['laeufe_heute']}x abgefragt -> übersprungen.")
-        return
-    if z["anzahl"] + anfragen > EBAY_VERKAUFT_MAX_MONAT:
-        print(f"eBay-Verkäufe: Monatsgrenze erreicht ({z['anzahl']}/{EBAY_VERKAUFT_MAX_MONAT}) -> übersprungen.")
-        return
-
+    z = comps_zaehler()
+    erster = z["gesamt"] == 0
+    tage = COMPS_START_TAGE if erster else COMPS_TAGE
+    max_seiten = 3 if erster else 2
     alle = pc_csv_lesen(PC_VERKAEUFE_CSV)
     bekannte = {x["ID"] for x in alle}
-    neu, gesehen, passend = [], 0, 0
-    z["laeufe_heute"] += 1
-    for suche in EBAY_VERKAUFT_SUCHEN:
-        for seite in range(1, EBAY_VERKAUFT_SEITEN + 1):
-            z["anzahl"] += 1
-            z["gesamt"] = z.get("gesamt", 0) + 1
-            own_zaehler_speichern(z)          # vor der Anfrage zählen: auch Fehlversuche kosten
-            r = requests.get(OWN_URL, headers={"x-api-key": key}, timeout=60, params={
-                "query": suche, "show_only": "sold_items", "sort_by": "RECENTLY_SOLD",
-                "domain": "com", "page": seite})
-            if r.status_code != 200:
-                raise RuntimeError(f"OpenWeb Ninja HTTP {r.status_code}: {r.text[:200]}")
-            produkte = (r.json().get("data") or {}).get("products") or []
-            gesehen += len(produkte)
-            for p in produkte:
-                titel = p.get("title") or ""
-                datum = verkauft_datum(p.get("caption") or p.get("sold_date") or "")
-                preis = p.get("price")
-                if not datum or not isinstance(preis, (int, float)) or (p.get("currency") or "USD") != "USD":
-                    continue
-                karte = next(((nr, name) for nr, name, _ in KARTEN
-                              if titel_passt(titel, nr, name, "PSA", "9")), None)
-                if not karte:
-                    continue
-                passend += 1
-                item_id = str(p.get("item_id") or p.get("product_id") or "")
-                vid = f"ebay-{item_id}" if item_id else f"ebay-{datum}-{karte[0]}-{preis:.2f}"
-                if vid in bekannte:
-                    continue
-                bekannte.add(vid)
-                fmt = str(p.get("buying_format") or "").lower()
-                bo = "ja" if "accepted" in fmt else ("möglich" if "offer" in fmt else "")
-                neu.append([datum, karte[0], karte[1], "PSA 9", f"{preis:.2f}",
-                            f"{preis:.2f}" if bo else "", bo, EBAY_VERKAUFT_QUELLE, titel,
-                            p.get("url") or (f"https://www.ebay.com/itm/{item_id}" if item_id else ""),
-                            vid, tag])
-            if len(produkte) < 60:
-                break
-    neu.sort(key=lambda x: x[0])
-    pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neu)
-    print(f"eBay-Verkäufe: {gesehen} verkaufte Artikel gelesen, {passend} passende PSA-9-Karten, "
-          f"{len(neu)} neu. Anfragen diesen Monat: {z['anzahl']}/{EBAY_VERKAUFT_MAX_MONAT}.")
-    for x in neu:
-        hinweis = " (Best Offer möglich: Angebotspreis)" if x[6] == "möglich" else ""
-        print(f"  {x[0]}  #{x[1]:<2} {x[2]:<11} {geld(x[4])}{hinweis}")
+    neu, gelesen = [], 0
+    for seite in range(1, max_seiten + 1):
+        if z["anzahl"] >= COMPS_MAX_MONAT or z["heute"] >= COMPS_MAX_TAG:
+            print(f"CompsAPI: Grenze erreicht (Monat {z['anzahl']}/{COMPS_MAX_MONAT}, heute {z['heute']}) -> Stopp.")
+            break
+        z["anzahl"] += 1
+        z["heute"] += 1
+        z["gesamt"] += 1
+        DATEN.mkdir(exist_ok=True)
+        COMPS_ZAEHLER.write_text(json.dumps(z, indent=1) + "\n", encoding="utf-8")   # vor der Anfrage zählen
+        r = requests.get(COMPS_URL, headers={"Authorization": f"Bearer {key}"}, timeout=90, params={
+            "q": VERKAEUFE_SUCHE, "days": tage, "best_offer": 1, "cards": 1, "grader": "PSA", "grade": 9,
+            "size": 240, "page": seite})
+        if r.status_code == 429:
+            print(f"CompsAPI: Limit erreicht (HTTP 429: {r.text[:150]}) -> Stopp.")
+            break
+        if r.status_code != 200:
+            raise RuntimeError(f"CompsAPI HTTP {r.status_code}: {r.text[:200]}")
+        d = r.json()
+        items = d.get("items") or []
+        gelesen += len(items)
+        for it in items:
+            titel = it.get("title") or ""
+            c = it.get("card") or {}
+            karte = verkauf_karte(titel, c.get("card_number"), c.get("grader"), c.get("grade"),
+                                  c.get("language"), c.get("first_edition"))
+            preis, datum = it.get("price"), (it.get("last_sold") or it.get("ended_at") or "")[:10]
+            if not karte or not isinstance(preis, (int, float)) or preis <= 0 or len(datum) != 10:
+                continue
+            vid = f"ebay-{it.get('item_id')}"
+            if vid in bekannte or doppelt(karte[0], datum, preis, "eBay", alle):
+                continue
+            bekannte.add(vid)
+            neu.append([datum, karte[0], karte[1], "PSA 9", f"{preis:.2f}", "",
+                        "ja" if it.get("best_offer") else "", "eBay", titel,
+                        (it.get("url") or "").split("?")[0], vid, tag])
+        if not d.get("next_page") or len(items) < 240:
+            break
+    print(f"CompsAPI: {gelesen} Verkäufe ({tage} Tage) gelesen. Anfragen diesen Monat: {z['anzahl']}/{COMPS_MAX_MONAT}.")
+    verkaeufe_speichern(neu, "CompsAPI")
+
+
+def cardapi_lauf(tag):
+    """Fanatics Collect, Goldin, eBay-Auktionen u. a. über The Card API (Gratis-Plan: 2.000 Zeilen/Tag).
+    Nur Verkäufe mit bestätigtem Preis (bei eBay-Best-Offer fehlt er dort -> kommt von CompsAPI)."""
+    key = os.environ.get("CARDAPI_KEY", "").strip()
+    if not key:
+        print("The Card API: Secret CARDAPI_KEY fehlt -> übersprungen.")
+        return
+    erster = not CARDAPI_STAND.exists()
+    ab = (dt.date.fromisoformat(tag) - dt.timedelta(days=CARDAPI_START_TAGE if erster else CARDAPI_TAGE)).isoformat()
+    alle = pc_csv_lesen(PC_VERKAEUFE_CSV)
+    bekannte = {x["ID"] for x in alle}
+    neu, gelesen = [], 0
+    for seite in range(1, 4):
+        r = requests.get(CARDAPI_URL, headers={"x-market-api-key": key}, timeout=90,
+                         params={"q": VERKAEUFE_SUCHE.replace(" psa 9", " PSA 9"), "date_from": ab,
+                                 "limit": 200, "page": seite})
+        if r.status_code != 200:
+            raise RuntimeError(f"The Card API HTTP {r.status_code}: {r.text[:200]}")
+        d = r.json()
+        rows = d.get("data") or []
+        gelesen += len(rows)
+        for x in rows:
+            titel, preis = x.get("title") or "", x.get("price_usd")
+            datum = str(x.get("sale_date") or "")[:10]
+            if not isinstance(preis, (int, float)) or preis <= 0 or len(datum) != 10:
+                continue
+            karte = verkauf_karte(titel, x.get("card_number"), x.get("grading_company") or x.get("grader"),
+                                  x.get("grade"))
+            if not karte:
+                continue
+            plattform = x.get("platform") or "?"
+            rid = str(x.get("id") or "")
+            vid = f"ebay-{rid}" if plattform == "eBay" and rid.isdigit() else f"cardapi-{rid}"
+            if vid in bekannte or doppelt(karte[0], datum, preis, plattform, alle):
+                continue
+            bekannte.add(vid)
+            alle.append({"Nr": str(karte[0]), "Quelle": plattform, "Verkaufsdatum": datum, "Preis_USD": f"{preis}"})
+            typ = x.get("listing_type") or ""
+            neu.append([datum, karte[0], karte[1], "PSA 9", f"{preis:.2f}", "",
+                        "ja" if typ.lower().replace("_", "") == "bestoffer" else "",
+                        plattform + (" (Auktion)" if typ == "auction" and plattform != "eBay" else ""),
+                        titel, x.get("listing_url") or "", vid, tag])
+        pg = d.get("pagination") or {}
+        if not (pg.get("has_more") or pg.get("next_cursor") or pg.get("next_page")) or len(rows) < 200:
+            break
+    DATEN.mkdir(exist_ok=True)
+    CARDAPI_STAND.write_text(tag + "\n", encoding="utf-8")
+    print(f"The Card API: {gelesen} Verkäufe seit {ab} gelesen.")
+    verkaeufe_speichern(neu, "The Card API")
 
 
 def pc_letzte_verkaeufe(nr, anzahl=3):
