@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""
+Jungle 1st Edition Holo – tägliche Preise und Angebote
+======================================================
+
+Läuft täglich per GitHub Actions (siehe .github/workflows/taeglich.yml):
+
+1. Preise: PSA-Mediane aller 16 Holo-Karten aus Jungle 1st Edition (1999, EN)
+   über die PokeInvest-API -> daten/preise.csv (Verlauf, wird ins Repo committet).
+   Prices by PokeInvest – https://www.pokeinvest.io
+2. Angebote: aktuelle Angebote auf eBay (offizielle Browse-API) und
+   Fanatics Collect (über ReefAPI) für die gewählten Karten/Grades,
+   verglichen mit dem Median.
+3. Bericht: Zusammenfassung im Actions-Lauf, bericht/angebote.html als Download,
+   und ein GitHub-Issue (= E-Mail an dich), wenn neue günstige Angebote auftauchen.
+
+Schlüssel kommen aus GitHub-Secrets (Umgebungsvariablen):
+    POKEINVEST_API_KEY   (nötig)
+    EBAY_CLIENT_ID, EBAY_CLIENT_SECRET   (optional, für eBay)
+    REEF_API_KEY         (optional, für Fanatics Collect)
+
+Lokal testen:
+    pip install -r requirements.txt
+    POKEINVEST_API_KEY=... python jungle.py
+"""
+
+import argparse
+import base64
+import csv
+import datetime as dt
+import html
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+import requests
+
+# ================================================================== EINSTELLUNGEN
+# Preise, die täglich gespeichert werden (gilt für alle 16 Karten):
+PREIS_GRADES = [("PSA", "8"), ("PSA", "9"), ("PSA", "10")]
+
+# Angebotssuche (eBay + Fanatics):
+ANGEBOT_GRADES = [("PSA", "9")]
+ANGEBOT_OHNE = {2, 14}          # Kartennummern ohne Angebotssuche: 2 Electrode, 14 Victreebel
+MELDEN_BIS_PROZENT = 100        # Issue/E-Mail für neue Angebote bis zu diesem % des Medians
+ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Medians
+
+EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
+EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
+FANATICS_AKTIV = True
+FANATICS_ALLE_STUNDEN = 4       # Fanatics nur alle 4 Stunden abfragen (spart ReefAPI-Credits)
+FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
+
+ZEITZONE = ZoneInfo("Europe/Berlin")
+
+KARTEN = [  # Nr, Name, PokeInvest-ID
+    (1,  "Clefable",   "jungle/clefable-1st-edition-1"),
+    (2,  "Electrode",  "jungle/electrode-1st-edition-2"),
+    (3,  "Flareon",    "jungle/flareon-1st-edition-3"),
+    (4,  "Jolteon",    "jungle/jolteon-1st-edition-4"),
+    (5,  "Kangaskhan", "jungle/kangaskhan-1st-edition-5"),
+    (6,  "Mr. Mime",   "jungle/mr-mime-1st-edition-6"),
+    (7,  "Nidoqueen",  "jungle/nidoqueen-1st-edition-7"),
+    (8,  "Pidgeot",    "jungle/pidgeot-1st-edition-8"),
+    (9,  "Pinsir",     "jungle/pinsir-1st-edition-9"),
+    (10, "Scyther",    "jungle/scyther-1st-edition-10"),
+    (11, "Snorlax",    "jungle/snorlax-1st-edition-11"),
+    (12, "Vaporeon",   "jungle/vaporeon-1st-edition-12"),
+    (13, "Venomoth",   "jungle/venomoth-1st-edition-13"),
+    (14, "Victreebel", "jungle/victreebel-1st-edition-14"),
+    (15, "Vileplume",  "jungle/vileplume-1st-edition-15"),
+    (16, "Wigglytuff", "jungle/wigglytuff-1st-edition-16"),
+]
+# ================================================================================
+
+BASIS = "https://www.pokeinvest.io"
+ORDNER = Path(__file__).resolve().parent
+DATEN = ORDNER / "daten"
+CSV_DATEI = DATEN / "preise.csv"
+GEMELDET_DATEI = DATEN / "gemeldet.txt"
+BERICHT = ORDNER / "bericht"
+EBAY_HTML = BERICHT / "angebote.html"
+ISSUE_DATEI = BERICHT / "neue_angebote.md"
+SPALTEN = ["Datum", "Nr", "Karte", "Grade", "Median_USD", "Verkaeufe",
+           "Tage", "Low_USD", "High_USD", "Letzter_Verkauf_USD", "Letzter_Verkauf_Datum", "Link"]
+
+EBAY_KATEGORIE = "183454"   # CCG Individual Cards
+EBAY_DOMAIN = {"EBAY_US": "www.ebay.com", "EBAY_DE": "www.ebay.de", "EBAY_GB": "www.ebay.co.uk",
+               "EBAY_FR": "www.ebay.fr", "EBAY_IT": "www.ebay.it", "EBAY_ES": "www.ebay.es",
+               "EBAY_CA": "www.ebay.ca", "EBAY_AU": "www.ebay.com.au"}
+TITEL_AUSSCHLUSS = ["unlimited", "no symbol", "scratch", "error", "lot", "proxy", "custom",
+                    "reprint", "japanese", "japan", "korean", "chinese", "fake", "replica",
+                    "shadowless", "sticker", "binder", "empty", "slab only", "case only"]
+ANDERE_GRADER = ["psa", "cgc", "bgs", "beckett", "sgc", "tag", "ace", "ags"]
+IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def jetzt():
+    return dt.datetime.now(ZEITZONE)
+
+
+def heute():
+    return jetzt().date().isoformat()
+
+
+def angebots_karten():
+    return [k for k in KARTEN if k[0] not in ANGEBOT_OHNE]
+
+
+# ------------------------------------------------------------------ PokeInvest
+def key_laden():
+    key = os.environ.get("POKEINVEST_API_KEY", "").strip()
+    if not key:
+        sys.exit("Kein PokeInvest-Key. Im Repo unter Settings -> Secrets and variables -> Actions "
+                 "das Secret POKEINVEST_API_KEY anlegen (Key holen: Workflow 'PokeInvest-Key anfordern').")
+    return key
+
+
+def key_anfordern(email):
+    r = requests.post(f"{BASIS}/data-api/free", data={"email": email}, timeout=30)
+    try:
+        daten = r.json()
+    except ValueError:
+        sys.exit(f"Unerwartete Antwort ({r.status_code}): {r.text[:300]}")
+    key = daten.get("api_key")
+    if not key:
+        sys.exit(f"Kein Key erhalten ({r.status_code}): {daten}")
+    if IN_ACTIONS:
+        print(f"::add-mask::{key}")  # Key im öffentlichen Log verbergen
+        zusammenfassung(
+            "## Dein PokeInvest-Key\n\n"
+            f"`{key}`\n\n"
+            "Kopiere ihn und lege ihn im Repo unter **Settings → Secrets and variables → Actions → "
+            "New repository secret** mit dem Namen `POKEINVEST_API_KEY` an.\n\n"
+            f"Kontingent: {daten.get('calls_per_month', '?')} Abfragen/Monat.\n")
+        print("Key erhalten – siehe Zusammenfassung dieses Laufs (Summary).")
+    else:
+        print(f"Dein Key: {key}")
+
+
+def preise_holen(session, karten_id):
+    for versuch in range(3):
+        r = session.get(f"{BASIS}/api/prices/{karten_id}", timeout=30)
+        if r.status_code == 404:
+            raise RuntimeError("Karte bei PokeInvest nicht gefunden (ID prüfen)")
+        if r.status_code == 401:
+            sys.exit("API-Key ungültig (401). Neuen Key mit --key-anfordern holen.")
+        if r.status_code == 429:
+            sys.exit("Monatskontingent aufgebraucht (429). Reset am Monatsersten.")
+        if r.status_code >= 500 and versuch < 2:
+            time.sleep(5 * (versuch + 1))
+            continue
+        r.raise_for_status()
+        return r.json()
+    raise RuntimeError("Server antwortet nicht")
+
+
+def gleicher_grade(a, b):
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return str(a).strip() == str(b).strip()
+
+
+def grade_eintrag(daten, grader, grade):
+    for e in daten.get("graded") or []:
+        if str(e.get("grader", "")).upper() == grader.upper() and gleicher_grade(e.get("grade"), grade):
+            return e
+    return None
+
+
+
+def geld(x):
+    return "—" if x is None else f"${float(x):,.2f}"
+
+
+def datum_de(text):
+    """'2026-11-28' oder '2026-11-28T14:03:00Z' -> '28.11.2026'"""
+    try:
+        return dt.date.fromisoformat(str(text)[:10]).strftime("%d.%m.%Y")
+    except ValueError:
+        return str(text)
+
+
+
+# ------------------------------------------------------------------ CSV
+def csv_lesen():
+    if not CSV_DATEI.exists():
+        return []
+    with open(CSV_DATEI, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f, delimiter=";"))
+
+
+def csv_anhaengen(zeilen):
+    DATEN.mkdir(exist_ok=True)
+    neu = not CSV_DATEI.exists()
+    with open(CSV_DATEI, "a", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        if neu:
+            w.writerow(SPALTEN)
+        w.writerows(zeilen)
+
+
+def letzter_preis(alt, nr, grade, tag):
+    for z in reversed(alt):
+        if z["Nr"] == str(nr) and z["Grade"] == grade and z["Datum"] < tag and z["Median_USD"]:
+            return float(z["Median_USD"])
+    return None
+
+
+def mediane_laden():
+    """Letzter bekannter Median je (Nr, Grade) aus der CSV."""
+    m = {}
+    for z in csv_lesen():
+        if z["Median_USD"]:
+            m[(int(z["Nr"]), z["Grade"])] = (float(z["Median_USD"]), z["Datum"])
+    return m
+
+
+# ------------------------------------------------------------------ Zusammenfassung (GitHub)
+def zusammenfassung(text):
+    """Schreibt Markdown in die Zusammenfassung des Actions-Laufs (lokal: Konsole)."""
+    ziel = os.environ.get("GITHUB_STEP_SUMMARY")
+    if ziel:
+        with open(ziel, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+    elif not IN_ACTIONS:
+        print("\n" + text)
+
+
+def md(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def prozent_text(d, vorher):
+    if d is None or not vorher:
+        return ""
+    return f"{'+' if d >= 0 else ''}{d / vorher * 100:.1f} %"
+
+
+# ------------------------------------------------------------------ 1. Preise
+def preise_lauf(key):
+    tag = heute()
+    alt = csv_lesen()
+    fertig = {z["Nr"] for z in alt if z["Datum"] == tag}
+    offen = [k for k in KARTEN if str(k[0]) not in fertig]
+    if not offen:
+        print(f"Für {tag} sind schon alle Preise gespeichert.")
+        return 0
+
+    s = requests.Session()
+    s.headers.update({"X-API-Key": key, "User-Agent": "jungle-preise/1.0"})
+    print(f"{tag}: {len(offen)} Karten bei PokeInvest abfragen ...\n")
+
+    neue, fehler = [], 0
+    for i, (nr, name, kid) in enumerate(offen):
+        try:
+            daten = preise_holen(s, kid)
+        except Exception as e:
+            fehler += 1
+            print(f"  #{nr:<2} {name:<11} Fehler: {e}", file=sys.stderr)
+            continue
+        link = f"{BASIS}/card/{kid}"
+        for grader, grade in PREIS_GRADES:
+            label = f"{grader} {grade}"
+            e = grade_eintrag(daten, grader, grade) or {}
+            median = e.get("median_usd")
+            neu_v = e.get("newest_sale") or {}
+            print(f"  #{nr:<2} {name:<11} {label:<7} {geld(median):>11}  {e.get('sales', '')} Verk.")
+            neue.append([tag, nr, name, label,
+                         "" if median is None else f"{float(median):.2f}",
+                         e.get("sales", ""), e.get("window_days", ""),
+                         e.get("low_usd", ""), e.get("high_usd", ""),
+                         neu_v.get("usd", ""), neu_v.get("date", ""), link])
+        if i < len(offen) - 1:
+            time.sleep(1)
+
+    csv_anhaengen(neue)
+    print(f"\nGespeichert in daten/{CSV_DATEI.name}  ({len(offen) - fehler} Karten, {fehler} Fehler)")
+    preis_zusammenfassung(tag)
+    return 1 if fehler == len(offen) else 0
+
+
+def preis_zusammenfassung(tag):
+    alle = csv_lesen()
+    zeilen = []
+    gesamt = 0.0
+    for nr, name, kid in KARTEN:
+        for grader, grade in PREIS_GRADES:
+            label = f"{grader} {grade}"
+            z = next((z for z in reversed(alle) if z["Nr"] == str(nr) and z["Grade"] == label
+                      and z["Datum"] == tag), None)
+            if not z or not z["Median_USD"]:
+                continue
+            if label != "PSA 9":
+                continue
+            m = float(z["Median_USD"])
+            gesamt += m
+            vorher = letzter_preis(alle, nr, label, tag)
+            d = m - vorher if vorher else None
+            last = ""
+            if z["Letzter_Verkauf_USD"]:
+                last = f'{geld(z["Letzter_Verkauf_USD"])} ({datum_de(z["Letzter_Verkauf_Datum"])})'
+            zeilen.append(f"| #{nr} [{md(name)}]({BASIS}/card/{kid}) | {geld(m)} | "
+                          f"{prozent_text(d, vorher)} | {z['Verkaeufe']} | {last} |")
+    if zeilen:
+        zusammenfassung(
+            f"## PSA-9-Preise am {datum_de(tag)}\n\n"
+            "| Karte | Median | ggü. Vortag | Verkäufe (90 T.) | Letzter Verkauf |\n"
+            "|---|---:|---:|---:|---|\n" + "\n".join(zeilen) +
+            f"\n\n**Alle zusammen: {geld(gesamt)}** · Prices by [PokeInvest]({BASIS})\n")
+
+
+# ------------------------------------------------------------------ Schlüssel
+def ebay_keys():
+    cid = os.environ.get("EBAY_CLIENT_ID", "").strip()
+    sec = os.environ.get("EBAY_CLIENT_SECRET", "").strip()
+    return (cid, sec) if cid and sec else None
+
+
+def reef_key():
+    return os.environ.get("REEF_API_KEY", "").strip() or None
+
+
+def fanatics_jetzt():
+    """Fanatics nur alle 4 Stunden (ReefAPI-Credits sparen); manuell gestartet: immer."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" or not IN_ACTIONS:
+        return True
+    return jetzt().hour % FANATICS_ALLE_STUNDEN == 0
+
+
+# ------------------------------------------------------------------ eBay
+def ebay_token(cid, sec):
+    auth = base64.b64encode(f"{cid}:{sec}".encode()).decode()
+    r = requests.post("https://api.ebay.com/identity/v1/oauth2/token",
+                      headers={"Authorization": f"Basic {auth}",
+                               "Content-Type": "application/x-www-form-urlencoded"},
+                      data={"grant_type": "client_credentials",
+                            "scope": "https://api.ebay.com/oauth/api_scope"}, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"eBay-Login fehlgeschlagen ({r.status_code}): {r.text[:200]}")
+    return r.json()["access_token"]
+
+
+_kurse = {"USD": 1.0}
+
+
+def in_usd(betrag, waehrung):
+    """Rechnet Fremdwährung per EZB-Kurs (frankfurter) in USD um; None wenn unbekannt."""
+    if betrag is None:
+        return None
+    if waehrung not in _kurse:
+        _kurse[waehrung] = None
+        for url in (f"https://api.frankfurter.dev/v1/latest?base={waehrung}&symbols=USD",
+                    f"https://api.frankfurter.app/latest?from={waehrung}&to=USD"):
+            try:
+                _kurse[waehrung] = float(requests.get(url, timeout=15).json()["rates"]["USD"])
+                break
+            except Exception:
+                continue
+    kurs = _kurse[waehrung]
+    return None if kurs is None else betrag * kurs
+
+
+def name_muster(name):
+    woerter = re.findall(r"[a-z]+", name.lower())
+    return r"\b" + r"[\s.\-]*".join(woerter) + r"\b"
+
+
+def karte_passt(titel, nr, name):
+    """Richtige Karte? (Name, Jungle, 1st Edition, Holo-Nummer, keine Sonderversion)"""
+    t = titel.lower()
+    if not re.search(name_muster(name), t):
+        return False
+    if "jungle" not in t or not re.search(r"\b(1st|first)\b", t):
+        return False
+    if any(w in t for w in TITEL_AUSSCHLUSS):
+        return False
+    nummern = re.findall(r"(?<!\d)0?(\d{1,2})\s*/\s*64(?!\d)", t) + re.findall(r"#\s*0?(\d{1,2})\b", t)
+    if nummern and str(nr) not in nummern:
+        return False
+    return True
+
+
+def titel_passt(titel, nr, name, grader, grade):
+    """Richtige Karte UND richtiger Grade laut Titel (für eBay)."""
+    if not karte_passt(titel, nr, name):
+        return False
+    t, g = titel.lower(), grader.lower()
+    if not re.search(rf"\b{g}\b[^\d]{{0,15}}{re.escape(grade)}(?!\.\d|\d)", t):
+        return False
+    if any(re.search(rf"\b{a}\b", t) for a in ANDERE_GRADER if a != g):
+        return False
+    return True
+
+
+# ------------------------------------------------------------------ Fanatics Collect (über ReefAPI)
+def fanatics_suchen(key):
+    """Holt alle aktiven Jungle-1st-Edition-Angebote (PSA etc.) in wenigen Abfragen."""
+    grader = sorted({g for g, _ in ANGEBOT_GRADES})
+    grades = [float(x) for _, x in ANGEBOT_GRADES]
+    zeilen, gesehen = [], set()
+    for gr, suchtext in [(g, q) for g in grader for q in ("jungle 1st", "jungle first edition")]:
+        for seite in range(1, FANATICS_MAX_SEITEN + 1):
+            body = {"query": suchtext, "category": "pokemon_english", "status": "live",
+                    "grader": gr, "grade_min": min(grades), "grade_max": max(grades),
+                    "sort": "price_asc", "limit": 50, "page": seite}
+            r = requests.post("https://api.reefapi.com/fanaticscollect/v1/search", json=body,
+                              headers={"x-api-key": key}, timeout=60)
+            if r.status_code in (401, 403):
+                raise RuntimeError(f"ReefAPI-Key ungültig ({r.status_code})")
+            if r.status_code == 402:
+                raise RuntimeError("ReefAPI-Guthaben aufgebraucht")
+            r.raise_for_status()
+            daten = r.json()
+            if not daten.get("ok", True):
+                raise RuntimeError(str(daten)[:200])
+            rows = (daten.get("data") or {}).get("rows") or []
+            for row in rows:
+                rid = row.get("listing_id") or row.get("url") or row.get("title")
+                if rid not in gesehen:
+                    gesehen.add(rid)
+                    zeilen.append(row)
+            if len(rows) < 50:
+                break
+            time.sleep(1)
+    return zeilen
+
+
+def fanatics_auswerten(row, median):
+    typ_roh = (row.get("type") or "").lower()
+    if typ_roh in ("weekly", "premier"):
+        preis = row.get("current_bid_usd") or row.get("starting_bid_usd") or row.get("price_usd")
+        ende = row.get("ends_at") or ""
+        try:
+            ende = dt.datetime.fromisoformat(str(ende).replace("Z", "+00:00")).astimezone(ZEITZONE).strftime("%d.%m. %H:%M")
+        except ValueError:
+            pass
+        gebote = row.get("bid_count")
+        typ = (f"{typ_roh.capitalize()}-Auktion (aktuelles Gebot{', ' + str(gebote) + ' Gebote' if gebote else ''}, "
+               f"zzgl. Aufgeld), endet {ende}")
+    else:
+        preis = row.get("buy_now_price_usd") or row.get("price_usd")
+        typ = "Buy Now" + (" / Preisvorschlag" if row.get("allow_offers") else "")
+    preis = float(preis or 0)
+    prozent = preis / median * 100 if (preis and median) else None
+    hinweis = []
+    if row.get("great_price"):
+        hinweis.append("Fanatics: Great Price")
+    if row.get("cert"):
+        hinweis.append(f'Cert {row["cert"]}')
+    if row.get("ships_internationally") is False:
+        hinweis.append("kein internationaler Versand")
+    return {"quelle": "Fanatics", "titel": row.get("title", ""), "preis": preis, "versand": None,
+            "versand_text": "Vault", "gesamt": preis, "waehrung": "USD", "gesamt_usd": preis,
+            "prozent": prozent, "typ": typ, "verkaeufer": " · ".join(hinweis), "link": row.get("url", "")}
+
+
+def fanatics_angebote(mediane):
+    key = reef_key()
+    if not (FANATICS_AKTIV and key):
+        if FANATICS_AKTIV:
+            print("\nFanatics Collect: kein ReefAPI-Key (Secret REEF_API_KEY) -> übersprungen.")
+        return [], []
+    print("\nFanatics-Collect-Suche ...")
+    try:
+        rows = fanatics_suchen(key)
+    except Exception as e:
+        return [], [f"Fanatics Collect: {e}"]
+    angebote = []
+    for row in rows:
+        titel = row.get("title", "") + " " + (row.get("subtitle") or "")
+        try:
+            grade = float(row.get("grade"))
+        except (TypeError, ValueError):
+            continue
+        for nr, name, _ in angebots_karten():
+            if not karte_passt(titel, nr, name):
+                continue
+            for grader, g in ANGEBOT_GRADES:
+                if str(row.get("grader", "")).upper() == grader.upper() and grade == float(g):
+                    label = f"{grader} {g}"
+                    median = (mediane.get((nr, label)) or (None,))[0]
+                    a = fanatics_auswerten(row, median)
+                    a.update({"nr": nr, "name": name, "grade": label, "median": median})
+                    angebote.append(a)
+            break
+    print(f"  {len(rows)} Jungle-1st-Angebote geladen, {len(angebote)} passen zu deinen Karten/Grades.")
+    return angebote, []
+
+
+def ebay_link(name, grader, grade, verkauft=False):
+    q = f'{name} jungle 1st {grader} {grade} -unlimited -japanese -"no symbol" -lot'
+    p = {"_nkw": q, "_sacat": EBAY_KATEGORIE, "_sop": "13" if verkauft else "15"}
+    if verkauft:
+        p.update({"LH_Sold": "1", "LH_Complete": "1"})
+    return f"https://{EBAY_DOMAIN.get(EBAY_MARKT, 'www.ebay.com')}/sch/i.html?{urlencode(p)}"
+
+
+def ebay_suchen(session, name, grader, grade):
+    filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
+    if EBAY_LIEFERLAND:
+        filt += f",deliveryCountry:{EBAY_LIEFERLAND}"
+    params = {"q": f"{name} jungle {grader} {grade}", "category_ids": EBAY_KATEGORIE,
+              "filter": filt, "sort": "price", "limit": "100"}
+    r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", params=params, timeout=30)
+    if r.status_code == 429:
+        raise RuntimeError("eBay-Tageslimit erreicht")
+    r.raise_for_status()
+    return r.json().get("itemSummaries") or []
+
+
+def angebot_auswerten(item, median):
+    preis_obj = item.get("currentBidPrice") if "AUCTION" in item.get("buyingOptions", []) \
+        and "FIXED_PRICE" not in item.get("buyingOptions", []) else item.get("price")
+    preis_obj = preis_obj or item.get("price") or {}
+    preis = float(preis_obj.get("value", 0) or 0)
+    waehrung = preis_obj.get("currency", "USD")
+    versand = None
+    for o in item.get("shippingOptions") or []:
+        kosten = (o.get("shippingCost") or {}).get("value")
+        if kosten is not None:
+            versand = float(kosten)
+            break
+    gesamt = preis + (versand or 0)
+    gesamt_usd = in_usd(gesamt, waehrung)
+    prozent = gesamt_usd / median * 100 if (gesamt_usd is not None and median) else None
+    opts = item.get("buyingOptions", [])
+    if "FIXED_PRICE" in opts:
+        typ = "Sofortkauf" + (" / Preisvorschlag" if "BEST_OFFER" in opts else "")
+    else:
+        ende = item.get("itemEndDate", "")
+        try:
+            ende = dt.datetime.fromisoformat(ende.replace("Z", "+00:00")).astimezone(ZEITZONE).strftime("%d.%m. %H:%M")
+        except ValueError:
+            pass
+        typ = f"Auktion (aktuelles Gebot), endet {ende}"
+    s = item.get("seller") or {}
+    return {"quelle": "eBay", "titel": item.get("title", ""), "preis": preis, "versand": versand, "gesamt": gesamt,
+            "waehrung": waehrung, "gesamt_usd": gesamt_usd, "prozent": prozent, "typ": typ,
+            "verkaeufer": (f'{s["username"]} ({s.get("feedbackPercentage", "?")} %, '
+                           f'{s.get("feedbackScore", "?")} Bewertungen)') if s.get("username") else "",
+            "link": item.get("itemWebUrl", "")}
+
+
+
+# ------------------------------------------------------------------ 2. Angebote
+def angebote_lauf():
+    mediane = mediane_laden()
+    if not mediane:
+        print("Angebote: noch keine Mediane vorhanden – zuerst die Preisabfrage laufen lassen.")
+        return
+    keys = ebay_keys()
+    angebote, fehler = [], []
+
+    if keys:
+        try:
+            token = ebay_token(*keys)
+        except Exception as e:
+            fehler.append(f"eBay: {e}")
+            token = None
+        if token:
+            s = requests.Session()
+            s.headers.update({"Authorization": f"Bearer {token}",
+                              "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKT})
+            if EBAY_LIEFERLAND:
+                s.headers["X-EBAY-C-ENDUSERCTX"] = f"contextualLocation=country%3D{EBAY_LIEFERLAND}"
+            print(f"eBay-Suche ({EBAY_MARKT}) ...")
+            for nr, name, _ in angebots_karten():
+                for grader, grade in ANGEBOT_GRADES:
+                    label = f"{grader} {grade}"
+                    median = (mediane.get((nr, label)) or (None,))[0]
+                    try:
+                        items = ebay_suchen(s, name, grader, grade)
+                    except Exception as e:
+                        fehler.append(f"eBay #{nr} {name} {label}: {e}")
+                        continue
+                    for it in items:
+                        if titel_passt(it.get("title", ""), nr, name, grader, grade):
+                            a = angebot_auswerten(it, median)
+                            a.update({"nr": nr, "name": name, "grade": label, "median": median})
+                            angebote.append(a)
+                    time.sleep(0.3)
+    else:
+        print("eBay: keine Secrets EBAY_CLIENT_ID / EBAY_CLIENT_SECRET -> übersprungen.")
+
+    if fanatics_jetzt():
+        f_angebote, f_fehler = fanatics_angebote(mediane)
+        angebote += f_angebote
+        fehler += f_fehler
+    else:
+        print(f"Fanatics Collect: nur alle {FANATICS_ALLE_STUNDEN} Stunden -> diesmal übersprungen.")
+
+    angebote.sort(key=lambda a: (a["prozent"] is None, a["prozent"] or 0))
+    for f in fehler:
+        print(f"Fehler: {f}", file=sys.stderr)
+    print(f"{len(angebote)} passende Angebote gefunden.")
+
+    BERICHT.mkdir(exist_ok=True)
+    html_bericht(angebote, mediane, bool(keys) or bool(reef_key()))
+    angebot_zusammenfassung(angebote, fehler)
+    melden(angebote)
+
+
+def angebot_text(a):
+    versand = a.get("versand_text") or (
+        "Versand ?" if a["versand"] is None else
+        ("versandfrei" if a["versand"] == 0 else f'+ {a["versand"]:,.2f} Versand'))
+    return f'{a["preis"]:,.2f} {a["waehrung"]} ({versand})'
+
+
+def angebot_zusammenfassung(angebote, fehler):
+    zeit = jetzt().strftime("%d.%m.%Y %H:%M")
+    zeigen = [a for a in angebote if a["prozent"] is not None and a["prozent"] <= ANZEIGEN_BIS_PROZENT]
+    text = f"## Angebote bis {ANZEIGEN_BIS_PROZENT} % des Medians ({zeit})\n\n"
+    if zeigen:
+        text += ("| % Median | Quelle | Karte | Grade | Preis | Median | Art |\n"
+                 "|---:|---|---|---|---|---:|---|\n")
+        for a in zeigen[:40]:
+            text += (f'| **{a["prozent"]:.0f} %** | {a["quelle"]} | [#{a["nr"]} {md(a["name"])}]({a["link"]}) | '
+                     f'{a["grade"]} | {md(angebot_text(a))} | {geld(a["median"])} | {md(a["typ"])} |\n')
+    else:
+        text += "_Keine passenden Angebote unter dieser Grenze._\n"
+    text += f"\n{len(angebote)} passende Angebote insgesamt – alle im Download **angebote** (HTML).\n"
+    if fehler:
+        text += "\n**Fehler:**\n" + "".join(f"- {md(f)}\n" for f in fehler)
+    zusammenfassung(text)
+
+
+def melden(angebote):
+    """Neue günstige Angebote -> bericht/neue_angebote.md (daraus macht der Workflow ein Issue)."""
+    gemeldet = []
+    if GEMELDET_DATEI.exists():
+        gemeldet = GEMELDET_DATEI.read_text(encoding="utf-8").splitlines()
+    schon = set(gemeldet)
+    neu = []
+    for a in angebote:
+        if a["prozent"] is None or a["prozent"] > MELDEN_BIS_PROZENT or not a["link"]:
+            continue
+        kennung = f'{a["link"].split("?")[0]}|{round(a["gesamt_usd"] or a["gesamt"])}'
+        if kennung not in schon:
+            schon.add(kennung)
+            gemeldet.append(kennung)
+            neu.append(a)
+    if ISSUE_DATEI.exists():
+        ISSUE_DATEI.unlink()
+    if not neu:
+        print("Keine neuen Angebote zum Melden.")
+        return
+    text = (f"{len(neu)} neue Angebote bis {MELDEN_BIS_PROZENT} % des PokeInvest-Medians "
+            f"({jetzt().strftime('%d.%m.%Y %H:%M')}):\n\n")
+    for a in neu:
+        text += (f'- **{a["prozent"]:.0f} %** · {a["quelle"]} · **#{a["nr"]} {a["name"]} {a["grade"]}** · '
+                 f'{angebot_text(a)} · Median {geld(a["median"])} · {a["typ"]}\n'
+                 f'  [{md(a["titel"])}]({a["link"]})\n')
+    text += ("\nTitel wurden automatisch gefiltert – vor dem Kauf Bilder, Kartennummer, "
+             "1st-Edition-Symbol und PSA-Zertifikat prüfen.\n")
+    ISSUE_DATEI.write_text(text, encoding="utf-8")
+    DATEN.mkdir(exist_ok=True)
+    GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
+    print(f"{len(neu)} neue Angebote -> Issue.")
+
+
+def html_bericht(angebote, mediane, mit_api):
+    e = html.escape
+    zeit = jetzt().strftime("%d.%m.%Y %H:%M")
+
+    def farbe(p):
+        if p is None:
+            return ""
+        return "gut" if p <= 90 else "ok" if p <= 100 else ""
+
+    zeilen = []
+    for a in angebote:
+        versand = a.get("versand_text") or (
+            "?" if a["versand"] is None else ("frei" if a["versand"] == 0 else f'{a["versand"]:,.2f}'))
+        prozent = "—" if a["prozent"] is None else f'{a["prozent"]:.0f} %'
+        median = "—" if a["median"] is None else f'${a["median"]:,.2f}'
+        zeilen.append(
+            f'<tr class="{farbe(a["prozent"])}"><td class="r">{prozent}</td><td>{e(a["quelle"])}</td>'
+            f'<td>#{a["nr"]} {e(a["name"])}</td><td>{e(a["grade"])}</td>'
+            f'<td class="r">{a["preis"]:,.2f}</td><td class="r">{versand}</td>'
+            f'<td class="r"><b>{a["gesamt"]:,.2f} {e(a["waehrung"])}</b></td><td class="r">{median}</td>'
+            f'<td>{e(a["typ"])}</td><td><a href="{e(a["link"])}" target="_blank">{e(a["titel"])}</a>'
+            f'<div class="s">{e(a["verkaeufer"])}</div></td></tr>')
+
+    links = []
+    for nr, name, kid in angebots_karten():
+        for grader, grade in ANGEBOT_GRADES:
+            label = f"{grader} {grade}"
+            m = mediane.get((nr, label))
+            anz = sum(1 for a in angebote if a["nr"] == nr and a["grade"] == label)
+            links.append(
+                f'<tr><td>#{nr} {e(name)}</td><td>{label}</td>'
+                f'<td class="r">{"—" if not m else f"${m[0]:,.2f}"}</td>'
+                f'<td class="r">{anz if mit_api else ""}</td>'
+                f'<td><a href="{e(ebay_link(name, grader, grade))}" target="_blank">eBay Angebote</a> · '
+                f'<a href="{e(ebay_link(name, grader, grade, True))}" target="_blank">eBay verkauft</a> · '
+                f'<a href="{BASIS}/card/{kid}" target="_blank">PokeInvest</a></td></tr>')
+
+    tabelle = ""
+    if mit_api:
+        tabelle = (f"<h2>Aktuelle Angebote ({len(angebote)})</h2>"
+                   "<p class='s'>Sortiert nach Preis inkl. Versand im Verhältnis zum Median. "
+                   "Grün = ≤ 90 %, gelb = ≤ 100 %. Bei Auktionen ist es das aktuelle Gebot. "
+                   "Fanatics: Karten liegen im Vault, bei Auslieferung kommt eine Versandgebühr dazu; "
+                   "auf Auktionen kommt ein Käufer-Aufgeld. "
+                   "Titel wurden automatisch gefiltert – vor dem Kauf Bilder, Zertifikat und Karte prüfen.</p>"
+                   "<table><tr><th>% Median</th><th>Quelle</th><th>Karte</th><th>Grade</th><th>Preis</th>"
+                   "<th>Versand</th><th>Gesamt</th><th>Median</th><th>Art</th><th>Angebot</th></tr>"
+                   + "".join(zeilen) + "</table>")
+
+    seite = f"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+<title>Jungle 1st Edition Holo – Angebote {zeit}</title>
+<style>
+body{{font-family:system-ui,sans-serif;margin:24px;color:#222}} h1{{font-size:20px}} h2{{font-size:16px;margin-top:28px}}
+table{{border-collapse:collapse;width:100%;font-size:13px}} th,td{{border-bottom:1px solid #e3e3e3;padding:6px 8px;text-align:left;vertical-align:top}}
+th{{background:#f5f5f5;position:sticky;top:0}} .r{{text-align:right;white-space:nowrap}} .s{{color:#777;font-size:12px}}
+tr.gut{{background:#e6f6e6}} tr.ok{{background:#fff8dc}} a{{color:#0654ba}}
+</style></head><body>
+<h1>Jungle 1st Edition Holo – Angebote auf eBay &amp; Fanatics Collect</h1>
+<p class="s">Stand {zeit} · Markt {EBAY_MARKT}{' · Lieferung nach ' + EBAY_LIEFERLAND if EBAY_LIEFERLAND else ''} ·
+Mediane: <a href="{BASIS}">Prices by PokeInvest</a></p>
+{tabelle}
+<h2>Suchlinks je Karte</h2>
+<table><tr><th>Karte</th><th>Grade</th><th>Median</th><th>{'Treffer' if mit_api else ''}</th><th>Links</th></tr>
+{''.join(links)}</table>
+</body></html>"""
+    EBAY_HTML.write_text(seite, encoding="utf-8")
+
+
+# ------------------------------------------------------------------ Start
+def main():
+    ap = argparse.ArgumentParser(description="Jungle 1st Edition Holo – Preise und Angebote")
+    ap.add_argument("--preise", action="store_true", help="PokeInvest-Preise abfragen")
+    ap.add_argument("--angebote", action="store_true", help="eBay/Fanatics-Angebote suchen")
+    ap.add_argument("--key-anfordern", metavar="EMAIL", help="Kostenlosen PokeInvest-Key holen")
+    args = ap.parse_args()
+
+    if args.key_anfordern:
+        return key_anfordern(args.key_anfordern)
+    beides = not (args.preise or args.angebote)
+    code = 0
+    print(f"--- {jetzt():%d.%m.%Y %H:%M} ---")
+    if args.preise or beides:
+        code = preise_lauf(key_laden())
+    if args.angebote or beides:
+        print()
+        angebote_lauf()
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

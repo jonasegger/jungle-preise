@@ -1,0 +1,75 @@
+name: Preise und Angebote
+
+on:
+  schedule:
+    # Zeiten in UTC. Deutsche Winterzeit = UTC+1, Sommerzeit = UTC+2.
+    - cron: "17 6 * * *"   # täglich 07:17 Uhr (Winterzeit): PokeInvest-Preise + Angebote
+    - cron: "41 * * * *"   # stündlich zur Minute 41: eBay (+ Fanatics alle 4 Stunden)
+  workflow_dispatch:       # "Run workflow"-Knopf: Preise + Angebote sofort
+
+permissions:
+  contents: write   # daten/ zurück ins Repo speichern
+  issues: write     # Issue (= E-Mail) bei neuen günstigen Angeboten
+
+concurrency:
+  group: jungle-preise
+  cancel-in-progress: false
+
+jobs:
+  lauf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: PokeInvest-Preise (täglich)
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *'
+        env:
+          POKEINVEST_API_KEY: ${{ secrets.POKEINVEST_API_KEY }}
+        run: python jungle.py --preise
+
+      - name: Angebote auf eBay und Fanatics Collect
+        env:
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+          REEF_API_KEY: ${{ secrets.REEF_API_KEY }}
+        run: python jungle.py --angebote
+
+      - name: Bericht als Download (angebote.html)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: angebote
+          path: bericht/angebote.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Issue für neue Angebote
+        if: always() && hashFiles('bericht/neue_angebote.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "Neue Angebote $(TZ=Europe/Berlin date '+%d.%m.%Y %H:%M')" \
+            --body-file bericht/neue_angebote.md
+
+      - name: Daten im Repo speichern
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add daten/
+          if git diff --cached --quiet; then
+            echo "Keine Änderungen."
+            exit 0
+          fi
+          git commit -m "Daten $(TZ=Europe/Berlin date '+%Y-%m-%d %H:%M')"
+          git pull --rebase
+          git push

@@ -1,0 +1,25 @@
+name: PokeInvest-Key anfordern (einmalig)
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "Deine E-Mail-Adresse für den kostenlosen PokeInvest-Key"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Key anfordern
+        env:
+          EMAIL: ${{ inputs.email }}
+        run: python jungle.py --key-anfordern "$EMAIL"

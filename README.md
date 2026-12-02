@@ -1,0 +1,73 @@
+# Jungle 1st Edition Holo – Preise & Angebote
+
+Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
+
+| Was | Wie oft | Quelle |
+|---|---|---|
+| PSA 8 / 9 / 10 Mediane aller 16 Holos | täglich 07:17 Uhr | [PokeInvest](https://www.pokeinvest.io) (kostenlos) |
+| Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
+| dieselben Angebote auf Fanatics Collect | alle 4 Stunden | [ReefAPI](https://reefapi.com) (1.000 Gratis-Credits, danach ca. 2–4 $/Monat) |
+
+**Ergebnisse**
+- **Neue Angebote bis 100 % des Medians** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
+- **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.
+- **Alle Angebote als Webseite**: im Lauf unten bei *Artifacts* → `angebote` herunterladen → `angebote.html` öffnen.
+- **Preisverlauf**: [`daten/preise.csv`](daten/preise.csv) (wird täglich ergänzt, in Excel öffnen: Trennzeichen `;`).
+
+---
+
+## Einrichtung (einmalig, alles im Browser)
+
+### 1. PokeInvest-Key holen (nötig)
+1. Reiter **Actions** → links **PokeInvest-Key anfordern (einmalig)** → **Run workflow** → E-Mail eintragen → **Run workflow**.
+2. Den fertigen Lauf öffnen → in der Zusammenfassung steht dein Key.
+3. **Settings → Secrets and variables → Actions → New repository secret**
+   Name: `POKEINVEST_API_KEY`, Wert: der Key.
+
+> Das Repo sollte **privat** bleiben, weil der Key in der Zusammenfassung des Laufs steht.
+
+### 2. eBay-Keys (für die eBay-Suche)
+1. Auf [developer.ebay.com](https://developer.ebay.com) registrieren → **Application Keys** → **Production** Keyset erstellen.
+2. Zwei Secrets anlegen (wie oben):
+   - `EBAY_CLIENT_ID` = *App ID (Client ID)*
+   - `EBAY_CLIENT_SECRET` = *Cert ID (Client Secret)*
+
+Die Keys erlauben nur das Lesen öffentlicher Angebote – keine Käufe, kein Zugriff auf dein eBay-Konto.
+
+### 3. ReefAPI-Key (optional, für Fanatics Collect)
+Auf [reefapi.com](https://reefapi.com) registrieren → Key als Secret `REEF_API_KEY` anlegen.
+Ohne diesen Key wird Fanatics einfach übersprungen.
+
+### 4. Erster Lauf
+**Actions → Preise und Angebote → Run workflow.** Danach läuft alles automatisch.
+
+### 5. E-Mails sicherstellen
+Oben im Repo auf **Watch** → **All Activity** (oder *Custom → Issues*). Dann kommt bei jedem neuen Issue eine E-Mail.
+
+---
+
+## Anpassen
+
+Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf GitHub mit dem Stift-Symbol bearbeiten):
+
+| Einstellung | Bedeutung |
+|---|---|
+| `ANGEBOT_GRADES` | Grades für die Angebotssuche, z. B. `[("PSA", "9"), ("PSA", "10")]` |
+| `ANGEBOT_OHNE` | Kartennummern ohne Angebotssuche (jetzt: 2, 14) |
+| `MELDEN_BIS_PROZENT` | E-Mail ab diesem Preis im Verhältnis zum Median (jetzt 100 %) |
+| `EBAY_MARKT` / `EBAY_LIEFERLAND` | z. B. `"EBAY_DE"` bzw. `"DE"` für Lieferung nach Deutschland |
+| `FANATICS_ALLE_STUNDEN` | wie oft Fanatics abgefragt wird (jetzt alle 4 Stunden) |
+
+Die Uhrzeiten stehen in [`.github/workflows/jungle.yml`](.github/workflows/jungle.yml) (in UTC).
+
+## Kosten & Grenzen
+- **GitHub Actions** (privates Repo): 2.000 Gratis-Minuten/Monat. Stündlich + täglich ≈ 750–800 Minuten.
+- **eBay**: 5.000 Abfragen/Tag; stündlich × 14 Karten = 336/Tag.
+- **PokeInvest**: 1.000 Abfragen/Monat; täglich × 16 Karten ≈ 480/Monat.
+- **ReefAPI**: ca. 4 Credits pro Fanatics-Abfrage; alle 4 Stunden ≈ 720 Credits/Monat.
+- Geplante Läufe können sich bei GitHub zu Stoßzeiten um einige Minuten verspäten.
+
+Angebote werden automatisch gefiltert (falscher Grade, Non-Holo, Unlimited, No Symbol, Japanisch, Konvolute …).
+Vor dem Kauf trotzdem Bilder, Kartennummer, 1st-Edition-Symbol und PSA-Zertifikat prüfen.
+
+Prices by [PokeInvest](https://www.pokeinvest.io).

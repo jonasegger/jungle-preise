@@ -1,0 +1,6 @@
+bericht/
+__pycache__/
+*.pyc
+.env
+*_key.txt
+ebay_keys.txt
