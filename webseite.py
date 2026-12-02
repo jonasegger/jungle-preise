@@ -1,0 +1,247 @@
+"""
+Erzeugt die öffentliche Übersichtsseite (site/index.html) für GitHub Pages:
+aktuelle Angebote, Preisübersicht, Verlauf je Karte (Verkäufe + Tageswerte)
+und Verlauf der gemeldeten Angebote. Reines HTML/SVG, keine externen Abhängigkeiten.
+"""
+
+import datetime as dt
+import html
+import math
+
+E = html.escape
+
+# Farben (validierte Standardpalette, Slots 1-3; Texte in Text-Tönen)
+FARBE_VERKAUF = "#257de0"      # Einzelverkäufe (Punkte)
+FARBE_MEDIAN = "#f47230"       # PokeInvest-Median (Linie)
+FARBE_PC = "#00a888"           # PriceCharting-Wert (Linie)
+
+
+def geld(x, dezimal=True):
+    if x is None or x == "":
+        return "—"
+    x = float(x)
+    return f"${x:,.2f}" if dezimal else f"${x:,.0f}"
+
+
+def datum_de(d):
+    try:
+        return dt.date.fromisoformat(str(d)[:10]).strftime("%d.%m.%Y")
+    except ValueError:
+        return str(d)
+
+
+def _schoene_schritte(lo, hi, n=4):
+    if hi <= lo:
+        hi = lo + 1
+    roh = (hi - lo) / n
+    mag = 10 ** math.floor(math.log10(roh))
+    schritt = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= roh)
+    start = math.floor(lo / schritt) * schritt
+    werte, v = [], start
+    while v <= hi + schritt * 0.001:
+        werte.append(v)
+        v += schritt
+    return werte
+
+
+def diagramm(verkaeufe, median_reihe, pc_reihe, tage=180, breite=720, hoehe=240):
+    """SVG: Punkte = Einzelverkäufe, Linien = Tageswerte. Native Tooltips über <title>."""
+    heute = dt.date.today()
+    start = heute - dt.timedelta(days=tage)
+    pkt = [(dt.date.fromisoformat(v["Verkaufsdatum"][:10]), float(v["Preis_USD"]), v)
+           for v in verkaeufe if v.get("Preis_USD")]
+    pkt = [p for p in pkt if p[0] >= start]
+    med = [(dt.date.fromisoformat(d), w) for d, w in median_reihe if d >= start.isoformat()]
+    pcr = [(dt.date.fromisoformat(d), w) for d, w in pc_reihe if d >= start.isoformat()]
+    alle = [p[1] for p in pkt] + [w for _, w in med] + [w for _, w in pcr]
+    if not alle:
+        return '<p class="leise">Noch keine Daten im Zeitraum.</p>'
+    lo, hi = min(alle), max(alle)
+    rand = (hi - lo) * 0.08 or hi * 0.1
+    ticks = _schoene_schritte(max(0, lo - rand), hi + rand)
+    y0, y1 = ticks[0], ticks[-1]
+    L, R, O, U = 58, 12, 10, 26
+    pw, ph = breite - L - R, hoehe - O - U
+
+    def x(d):
+        return L + (d - start).days / tage * pw
+
+    def y(w):
+        return O + ph - (w - y0) / (y1 - y0) * ph
+
+    teile = [f'<svg viewBox="0 0 {breite} {hoehe}" class="diagramm" role="img" '
+             f'aria-label="Preisverlauf: {len(pkt)} Verkäufe in {tage} Tagen">']
+    for t in ticks:   # Raster + y-Achse
+        teile.append(f'<line x1="{L}" x2="{breite - R}" y1="{y(t):.1f}" y2="{y(t):.1f}" class="raster"/>'
+                     f'<text x="{L - 8}" y="{y(t) + 4:.1f}" class="achse" text-anchor="end">{geld(t, False)}</text>')
+    m = dt.date(start.year, start.month, 1)
+    while m <= heute:   # Monate auf der x-Achse
+        if m >= start:
+            teile.append(f'<text x="{x(m):.1f}" y="{hoehe - 6}" class="achse" text-anchor="middle">'
+                         f'{m.strftime("%m/%y")}</text>')
+        m = dt.date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    for reihe, farbe, name in ((med, FARBE_MEDIAN, "PokeInvest-Median"), (pcr, FARBE_PC, "PriceCharting")):
+        if len(reihe) >= 2:
+            pfad = " ".join(f"{x(d):.1f},{y(w):.1f}" for d, w in reihe)
+            teile.append(f'<polyline points="{pfad}" fill="none" stroke="{farbe}" stroke-width="2" '
+                         f'stroke-linejoin="round" stroke-linecap="round"/>')
+        for d, w in reihe:
+            teile.append(f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="{3 if len(reihe) >= 2 else 4}" fill="{farbe}">'
+                         f'<title>{name} {datum_de(d.isoformat())}: {geld(w)}</title></circle>')
+    for d, w, v in pkt:
+        bo = v.get("Best_Offer") == "ja"
+        tip = (f'{datum_de(d.isoformat())}: {geld(w)}'
+               + (f' (Best Offer, gelistet {geld(v.get("Gelistet_USD"))})' if bo else "")
+               + f' – {v.get("Quelle", "")}')
+        fuell = "var(--flaeche)" if bo else FARBE_VERKAUF
+        teile.append(f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="4.5" fill="{fuell}" stroke="{FARBE_VERKAUF}" '
+                     f'stroke-width="2" class="pkt"><title>{E(tip)}</title></circle>')
+    teile.append("</svg>")
+    return "".join(teile)
+
+
+def legende():
+    return (f'<div class="legende"><span><i class="dot" style="background:{FARBE_VERKAUF}"></i>Verkauf PSA 9</span>'
+            f'<span><i class="dot hohl" style="border-color:{FARBE_VERKAUF}"></i>Verkauf per Best Offer</span>'
+            f'<span><i class="linie" style="background:{FARBE_MEDIAN}"></i>PokeInvest-Median (90 T.)</span>'
+            f'<span><i class="linie" style="background:{FARBE_PC}"></i>PriceCharting-Wert</span></div>')
+
+
+def prozent_klasse(p):
+    if p is None:
+        return ""
+    return "gut" if p < 90 else "ok" if p < 100 else ""
+
+
+def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, verlauf,
+          stand, vergleich_text, fanatics_stand=None):
+    """karten: [(nr, name, pokeinvest_url, pricecharting_url)], preise/pc_werte/verkaeufe/verlauf: CSV-Zeilen."""
+    ziel.mkdir(parents=True, exist_ok=True)
+    je_karte_verk = {}
+    for v in verkaeufe:
+        je_karte_verk.setdefault(int(v["Nr"]), []).append(v)
+    for v in je_karte_verk.values():
+        v.sort(key=lambda z: z["Verkaufsdatum"])
+    med_reihe, letzter_med = {}, {}
+    for z in preise:
+        if z["Grade"] == "PSA 9" and z["Median_USD"]:
+            med_reihe.setdefault(int(z["Nr"]), {})[z["Datum"]] = float(z["Median_USD"])
+            letzter_med[int(z["Nr"])] = z
+    pc_reihe = {}
+    for z in pc_werte:
+        if z["PSA9_USD"]:
+            pc_reihe.setdefault(int(z["Nr"]), {})[z["Datum"]] = float(z["PSA9_USD"])
+
+    # ---- Übersicht
+    zeilen = []
+    for nr, name, pi_url, pc_url in karten:
+        mr = sorted(med_reihe.get(nr, {}).items())
+        m = mr[-1][1] if mr else None
+        vor = mr[-2][1] if len(mr) >= 2 else None
+        delta = f'{(m - vor) / vor * 100:+.1f} %' if (m and vor) else ""
+        pr = sorted(pc_reihe.get(nr, {}).items())
+        pcw = pr[-1][1] if pr else None
+        vk = je_karte_verk.get(nr, [])
+        letzte = vk[-1] if vk else None
+        letzte_txt = (f'{geld(letzte["Preis_USD"])} <span class="leise">{datum_de(letzte["Verkaufsdatum"])}</span>'
+                      if letzte else "—")
+        n90 = sum(1 for v in vk if v["Verkaufsdatum"] >= (dt.date.today() - dt.timedelta(days=90)).isoformat())
+        zeilen.append(f'<tr><td><a href="#karte-{nr}">#{nr} {E(name)}</a></td><td class="r">{geld(m)}</td>'
+                      f'<td class="r leise">{delta}</td><td class="r">{geld(pcw)}</td><td class="r">{letzte_txt}</td>'
+                      f'<td class="r">{n90}</td><td class="c">{"✓" if nr in angebots_nrn else ""}</td></tr>')
+    uebersicht = ("<table><thead><tr><th>Karte</th><th class='r'>PokeInvest-Median</th><th class='r'>ggü. Vortag</th>"
+                  "<th class='r'>PriceCharting</th><th class='r'>Letzter Verkauf</th><th class='r'>Verkäufe 90 T.</th>"
+                  "<th class='c'>Angebotssuche</th></tr></thead><tbody>" + "".join(zeilen) + "</tbody></table>")
+
+    # ---- Aktuelle Angebote
+    zeig = [a for a in angebote if a.get("prozent") is not None and a["prozent"] <= 130]
+    az = []
+    for a in zeig:
+        az.append(f'<tr class="{prozent_klasse(a["prozent"])}"><td class="r"><b>{a["prozent"]:.0f} %</b></td>'
+                  f'<td>{E(a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
+                  f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
+                  f'<td>{E(a.get("vergleich_text") or "")}</td><td>{E(a["typ"])}</td>'
+                  f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a></td></tr>')
+    angebote_html = ((f"<table><thead><tr><th class='r'>%</th><th>Quelle</th><th>Karte</th><th class='r'>Preis inkl. "
+                      f"Versand/Aufgeld</th><th>Vergleich</th><th>Art</th><th>Angebot</th></tr></thead><tbody>"
+                      + "".join(az) + "</tbody></table>") if az else
+                     '<p class="leise">Zurzeit keine Angebote bis 130 % des Vergleichswerts.</p>')
+    fan_txt = f" · Fanatics-Angebote Stand {E(fanatics_stand)}" if fanatics_stand else ""
+
+    # ---- Verlauf gemeldeter Angebote
+    vz = []
+    for z in sorted(verlauf, key=lambda z: z["Gemeldet"], reverse=True)[:100]:
+        vz.append(f'<tr><td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
+                  f'<td class="r">{geld(z["Preis_USD"])}</td><td class="r">{E(z["Prozent"])} %</td>'
+                  f'<td>{E(z["Vergleich"])}</td><td><a href="{E(z["Link"])}" target="_blank" rel="noopener">'
+                  f'{E(z["Titel"][:70])}</a></td></tr>')
+    verlauf_html = (("<table><thead><tr><th>Gemeldet</th><th>Quelle</th><th>Karte</th><th class='r'>Preis</th>"
+                     "<th class='r'>%</th><th>Vergleich</th><th>Angebot</th></tr></thead><tbody>"
+                     + "".join(vz) + "</tbody></table>") if vz else
+                    '<p class="leise">Noch keine gemeldeten Angebote.</p>')
+
+    # ---- Je Karte: Diagramm + letzte Verkäufe
+    abschnitte = []
+    for nr, name, pi_url, pc_url in karten:
+        vk = je_karte_verk.get(nr, [])
+        svg = diagramm(vk, sorted(med_reihe.get(nr, {}).items()), sorted(pc_reihe.get(nr, {}).items()))
+        tz = "".join(
+            f'<tr><td>{datum_de(v["Verkaufsdatum"])}</td><td class="r">{geld(v["Preis_USD"])}</td>'
+            f'<td class="r leise">{geld(v["Gelistet_USD"]) if v.get("Gelistet_USD") else ""}</td>'
+            f'<td>{"Best Offer" if v.get("Best_Offer") == "ja" else ""}</td><td>{E(v.get("Quelle", ""))}</td>'
+            f'<td><a href="{E(v.get("Link", ""))}" target="_blank" rel="noopener">{E(v.get("Titel", "")[:70])}</a></td></tr>'
+            for v in reversed(vk[-12:]))
+        abschnitte.append(
+            f'<section class="karte" id="karte-{nr}"><h3>#{nr} {E(name)} <span class="leise">PSA 9</span></h3>'
+            f'<p class="leise"><a href="{E(pi_url)}" target="_blank" rel="noopener">PokeInvest</a> · '
+            f'<a href="{E(pc_url)}" target="_blank" rel="noopener">PriceCharting</a> · {len(vk)} erfasste Verkäufe</p>'
+            f'{svg}<details><summary>Letzte Verkäufe</summary><table><thead><tr><th>Datum</th><th class="r">Bezahlt</th>'
+            f'<th class="r">Gelistet</th><th>Art</th><th>Quelle</th><th>Titel</th></tr></thead><tbody>{tz}</tbody>'
+            f'</table></details></section>')
+
+    seite = f"""<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Jungle 1st Edition Holo – Preise & Angebote</title>
+<style>
+:root{{--flaeche:#ffffff;--text:#191919;--leise:#666666;--linie:#e6e6e6;--hell:#f6f7f9;--gut:#e3f4e6;--ok:#fff6d6;--a:#1b64be}}
+@media (prefers-color-scheme:dark){{:root{{--flaeche:#191919;--text:#efefef;--leise:#9c9c9c;--linie:#333;--hell:#222;--gut:#173a20;--ok:#3a3216;--a:#84b9f3}}}}
+*{{box-sizing:border-box}} body{{margin:0;background:var(--flaeche);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
+main{{max-width:1100px;margin:0 auto;padding:20px 16px 60px}} h1{{font-size:22px;margin:0 0 4px}} h2{{font-size:17px;margin:34px 0 10px}}
+h3{{font-size:15px;margin:0 0 2px}} a{{color:var(--a)}} .leise{{color:var(--leise)}} .r{{text-align:right;white-space:nowrap}} .c{{text-align:center}}
+nav a{{margin-right:14px}} .tabelle{{overflow-x:auto}} table{{border-collapse:collapse;width:100%;font-size:13px}}
+th,td{{padding:6px 8px;border-bottom:1px solid var(--linie);text-align:left;vertical-align:top}} th{{background:var(--hell);font-weight:600}}
+tr.gut td{{background:var(--gut)}} tr.ok td{{background:var(--ok)}}
+.karten{{display:grid;grid-template-columns:repeat(auto-fill,minmax(480px,1fr));gap:18px}}
+.karte{{border:1px solid var(--linie);border-radius:10px;padding:14px}} .diagramm{{width:100%;height:auto;display:block;margin-top:6px}}
+.diagramm .raster{{stroke:var(--linie);stroke-width:1}} .diagramm .achse{{fill:var(--leise);font-size:11px}}
+.diagramm .pkt:hover{{stroke-width:3}} details{{margin-top:6px}} summary{{cursor:pointer;color:var(--a)}}
+.legende{{display:flex;flex-wrap:wrap;gap:16px;margin:6px 0 12px;color:var(--leise);font-size:12px}}
+.dot{{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}}
+.dot.hohl{{background:transparent;border:2px solid}} .linie{{display:inline-block;width:16px;height:2px;margin-right:6px;vertical-align:3px}}
+@media (max-width:560px){{.karten{{grid-template-columns:1fr}}}}
+</style></head><body><main>
+<h1>Jungle 1st Edition Holo – Preise & Angebote</h1>
+<p class="leise">Stand {E(stand)} · PSA 9 · Vergleichswert: {E(vergleich_text)}{fan_txt}</p>
+<nav><a href="#angebote">Angebote</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
+
+<h2 id="angebote">Aktuelle Angebote (bis 130 %)</h2>
+<p class="leise">Grün = unter 90 %, gelb = unter 100 % des Vergleichswerts. Auktionen: aktuelles Gebot (Fanatics inkl. Aufgeld).</p>
+<div class="tabelle">{angebote_html}</div>
+
+<h2 id="uebersicht">Übersicht</h2>
+<div class="tabelle">{uebersicht}</div>
+
+<h2 id="verlauf">Verlauf je Karte (letzte 180 Tage)</h2>
+<p class="leise">Punkte = einzelne PSA-9-Verkäufe (bezahlter Preis), Linien = tägliche Werte. Maus/Finger auf einen Punkt für Details.</p>
+{legende()}
+<div class="karten">{"".join(abschnitte)}</div>
+
+<h2 id="gemeldet">Gemeldete Angebote</h2>
+<div class="tabelle">{verlauf_html}</div>
+
+<p class="leise" style="margin-top:40px">Daten: <a href="https://www.pokeinvest.io">Prices by PokeInvest</a> ·
+<a href="https://www.pricecharting.com">PriceCharting</a> · eBay · Fanatics Collect. Automatisch erzeugt, keine Gewähr.</p>
+</main></body></html>"""
+    (ziel / "index.html").write_text(seite, encoding="utf-8")

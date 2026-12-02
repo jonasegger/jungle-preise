@@ -14,7 +14,9 @@ on:
 
 permissions:
   contents: write   # daten/ zurück ins Repo speichern
-  issues: write     # Issue (= E-Mail) bei neuen günstigen Angeboten
+  issues: write     # Issue als Archiv bei neuen günstigen Angeboten
+  pages: write      # Webseite veröffentlichen (GitHub Pages)
+  id-token: write
 
 concurrency:
   group: jungle-preise
@@ -24,6 +26,8 @@ jobs:
   lauf:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      webseite: ${{ steps.webseite.outputs.vorhanden }}
     steps:
       - uses: actions/checkout@v4
 
@@ -80,6 +84,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Webseite vorbereiten
+        id: webseite
+        if: always()
+        run: |
+          if [ -f site/index.html ]; then echo "vorhanden=ja" >> "$GITHUB_OUTPUT"; else echo "vorhanden=nein" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Webseite hochladen
+        if: always() && steps.webseite.outputs.vorhanden == 'ja'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
       - name: Issue für neue Angebote
         if: always() && hashFiles('bericht/neue_angebote.md') != ''
         env:
@@ -109,3 +125,15 @@ jobs:
           git commit -m "Daten $(TZ=Europe/Berlin date '+%Y-%m-%d %H:%M')"
           git pull --rebase
           git push
+
+  webseite:
+    needs: lauf
+    if: always() && needs.lauf.outputs.webseite == 'ja'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.veroeffentlichen.outputs.page_url }}
+    steps:
+      - name: Auf GitHub Pages veröffentlichen
+        id: veroeffentlichen
+        uses: actions/deploy-pages@v4

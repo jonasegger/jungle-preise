@@ -9,6 +9,8 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
 | Angebote PSA 9 auf Fanatics Collect | täglich 07:17 Uhr | [ReefAPI](https://reefapi.com), nur Gratis-Credits: reicht über ein Jahr, schaltet sich vor Kosten selbst ab |
 
+**Webseite (für dich und deinen Bruder):** https://jonasegger.github.io/jungle-preise/ – aktuelle Angebote, Preisübersicht, Verlauf aller PSA-9-Verkäufe je Karte und alle gemeldeten Angebote. Wird bei jedem Lauf aktualisiert.
+
 **Ergebnisse**
 - **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → **E-Mail an alle Empfänger** (z. B. dich und deinen Bruder) + Issue als Archiv. Jedes Angebot wird nur einmal gemeldet; ohne neue Angebote keine E-Mail.
 - **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.

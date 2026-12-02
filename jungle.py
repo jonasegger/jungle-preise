@@ -29,6 +29,7 @@ import base64
 import csv
 import datetime as dt
 import html
+import json
 import os
 import re
 import smtplib
@@ -99,6 +100,10 @@ GEMELDET_DATEI = DATEN / "gemeldet.txt"
 BERICHT = ORDNER / "bericht"
 EBAY_HTML = BERICHT / "angebote.html"
 ISSUE_DATEI = BERICHT / "neue_angebote.md"
+SITE = ORDNER / "site"                              # Webseite für GitHub Pages
+VERLAUF_CSV = DATEN / "angebote_verlauf.csv"        # jede gemeldete Angebot-Zeile, dauerhaft
+VERLAUF_SPALTEN = ["Gemeldet", "Quelle", "Nr", "Karte", "Grade", "Preis_USD", "Prozent", "Vergleich", "Titel", "Link"]
+FANATICS_CACHE = DATEN / "fanatics_angebote.json"   # letzte Fanatics-Angebote (für die stündliche Webseite)
 REEF_CREDITS_DATEI = DATEN / "reef_credits.txt"   # mitgezählte ReefAPI-Credits
 FANATICS_AUS_DATEI = DATEN / "fanatics_aus.txt"     # existiert -> Fanatics bleibt abgeschaltet
 HINWEIS_DATEI = BERICHT / "hinweis.md"              # einmaliger Hinweis (Workflow macht ein Issue daraus)
@@ -881,12 +886,15 @@ def angebote_lauf():
     else:
         print("eBay: keine Secrets EBAY_CLIENT_ID / EBAY_CLIENT_SECRET -> übersprungen.")
 
+    fanatics_alt, fanatics_stand = [], None
     if not FANATICS_AKTIV:
         pass
     elif fanatics_jetzt():
         f_angebote, f_fehler = fanatics_angebote(mediane)
         angebote += f_angebote
         fehler += f_fehler
+        if not f_fehler and not FANATICS_AUS_DATEI.exists():
+            fanatics_speichern(f_angebote)
     else:
         print("Fanatics Collect: nur im täglichen Lauf (07:17) -> diesmal übersprungen.")
 
@@ -905,6 +913,54 @@ def angebote_lauf():
     html_bericht(angebote, mediane, bool(keys) or bool(reef_key()))
     angebot_zusammenfassung(angebote, fehler)
     melden(angebote)
+    # Webseite: in stündlichen Läufen ohne Fanatics die zuletzt gespeicherten Fanatics-Angebote zeigen
+    if not any(a["quelle"] == "Fanatics" for a in angebote):
+        fanatics_alt, fanatics_stand = fanatics_laden()
+        vergleich_setzen(fanatics_alt, mediane)
+    try:
+        webseite_erzeugen(sorted(angebote + fanatics_alt,
+                                 key=lambda a: (a["prozent"] is None, a["prozent"] or 0)),
+                          fanatics_stand or (jetzt().strftime("%d.%m.%Y %H:%M") if any(
+                              a["quelle"] == "Fanatics" for a in angebote) else None))
+    except Exception as e:
+        print(f"Webseite fehlgeschlagen: {e}", file=sys.stderr)
+
+
+def fanatics_speichern(angebote):
+    daten = []
+    for a in angebote:
+        x = dict(a)
+        x["ende_dt"] = a["ende_dt"].isoformat() if a.get("ende_dt") else None
+        daten.append(x)
+    DATEN.mkdir(exist_ok=True)
+    FANATICS_CACHE.write_text(json.dumps({"stand": jetzt().strftime("%d.%m.%Y %H:%M"), "angebote": daten},
+                                         ensure_ascii=False), encoding="utf-8")
+
+
+def fanatics_laden():
+    try:
+        d = json.loads(FANATICS_CACHE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return [], None
+    liste = []
+    for a in d.get("angebote", []):
+        a["ende_dt"] = dt.datetime.fromisoformat(a["ende_dt"]) if a.get("ende_dt") else None
+        if a.get("auktion") and a["ende_dt"] and a["ende_dt"] < jetzt():
+            continue    # abgelaufene Auktionen nicht mehr zeigen
+        liste.append(a)
+    return liste, d.get("stand")
+
+
+def webseite_erzeugen(angebote, fanatics_stand):
+    import webseite
+    karten = [(nr, name, f"{BASIS}/card/{kid}", pc_url(nr, name)) for nr, name, kid in KARTEN]
+    vgl = {"letzter_verkauf": "neuester bekannter PSA-9-Verkauf", "median": "PokeInvest-Median",
+           "pricecharting": "PriceCharting-Wert"}.get(VERGLEICH, VERGLEICH)
+    webseite.bauen(SITE, karten=karten, angebots_nrn={k[0] for k in angebots_karten()},
+                   preise=csv_lesen(), pc_werte=pc_csv_lesen(PC_CSV), verkaeufe=pc_csv_lesen(PC_VERKAEUFE_CSV),
+                   angebote=angebote, verlauf=pc_csv_lesen(VERLAUF_CSV),
+                   stand=jetzt().strftime("%d.%m.%Y %H:%M"), vergleich_text=vgl, fanatics_stand=fanatics_stand)
+    print(f"Webseite erzeugt: {SITE / 'index.html'}")
 
 
 def angebot_text(a):
@@ -1078,6 +1134,10 @@ def melden(angebote):
              "1st-Edition-Symbol und PSA-Zertifikat prüfen.\n")
     BERICHT.mkdir(exist_ok=True)
     ISSUE_DATEI.write_text(text, encoding="utf-8")
+    pc_csv_anhaengen(VERLAUF_CSV, VERLAUF_SPALTEN, [
+        [jetzt().strftime("%Y-%m-%d %H:%M"), a["quelle"], a["nr"], a["name"], a["grade"],
+         f'{(a["gesamt_usd"] or a["gesamt"]):.2f}', f'{a["prozent"]:.0f}', a.get("vergleich_text", ""),
+         a["titel"], a["link"]] for a in neu])
     top = neu[0]
     betreff = (f'Jungle 1st Ed.: {len(neu)} neue{"s" if len(neu) == 1 else ""} Angebot{"" if len(neu) == 1 else "e"} – '
                f'{top["name"]} {top["grade"]} {geld(top["gesamt_usd"] or top["gesamt"])} ({top["prozent"]:.0f} %)')

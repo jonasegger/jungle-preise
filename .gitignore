@@ -4,3 +4,4 @@ __pycache__/
 .env
 *_key.txt
 ebay_keys.txt
+site/
