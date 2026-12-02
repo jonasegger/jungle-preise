@@ -12,7 +12,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 **Webseite (für dich und deinen Bruder):** https://jonasegger.github.io/jungle-preise/ – aktuelle Angebote, Preisübersicht, Verlauf aller PSA-9-Verkäufe je Karte und alle gemeldeten Angebote. Wird bei jedem Lauf aktualisiert.
 
 **Ergebnisse**
-- **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → **E-Mail an alle Empfänger** (z. B. dich und deinen Bruder) + Issue als Archiv. Jedes Angebot wird nur einmal gemeldet; ohne neue Angebote keine E-Mail.
+- **Neue Angebote unter dem Vergleichswert** → auf der Webseite und als Issue (Archiv). Jedes Angebot wird nur einmal gemeldet. Es werden keine E-Mails verschickt.
 - **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.
 - **Alle Angebote als Webseite**: im Lauf unten bei *Artifacts* → `angebote` herunterladen → `angebote.html` öffnen.
 - **Preisverlauf**: [`daten/preise.csv`](daten/preise.csv) (wird täglich ergänzt, in Excel öffnen: Trennzeichen `;`).
@@ -42,31 +42,7 @@ Die Keys erlauben nur das Lesen öffentlicher Angebote – keine Käufe, kein Zu
 Auf [reefapi.com](https://reefapi.com) registrieren → Key als Secret `REEF_API_KEY` anlegen.
 Ohne diesen Key wird Fanatics einfach übersprungen.
 
-### 4. E-Mail-Versand (an beliebig viele Adressen)
-
-**Variante A – Mailgun (wie im Projekt `jan-pdf-scraper`):** drei Secrets anlegen
-- `MAILGUN_DOMAIN` = deine Mailgun-Domain (z. B. `sandboxXXXX.mailgun.org`)
-- `MAILGUN_API_KEY` = dein Mailgun-API-Key
-- `MAIL_AN` = alle Empfänger, mit Komma getrennt, z. B. `ich@example.com, bruder@example.com`
-- nur bei EU-Konto zusätzlich `MAILGUN_REGION` = `eu`
-
-Bei einer **Sandbox-Domain** liefert Mailgun nur an bestätigte Empfänger: neue Adressen (z. B. deines Bruders)
-in Mailgun unter *Sending → Domains → Sandbox → Authorized Recipients* eintragen; der Empfänger muss die
-Bestätigungs-Mail einmal anklicken.
-
-**Variante B – Gmail/SMTP:**
-1. Im Google-Konto die **Bestätigung in zwei Schritten** einschalten.
-2. Unter **myaccount.google.com/apppasswords** ein **App-Passwort** erstellen (16 Zeichen).
-3. Drei Secrets anlegen:
-   - `MAIL_ABSENDER` = die Gmail-Adresse
-   - `MAIL_PASSWORT` = das App-Passwort (nicht das normale Passwort)
-   - `MAIL_AN` = alle Empfänger, mit Komma getrennt, z. B. `ich@example.com, bruder@example.com`
-4. Test: **Actions → Preise und Angebote → Run workflow →** Haken bei *Nur eine Test-E-Mail* → **Run workflow**.
-
-Weitere Empfänger später: einfach das Secret `MAIL_AN` bearbeiten. Die Empfänger sehen sich gegenseitig nicht (Bcc).
-Anderer Anbieter statt Gmail: zusätzlich `MAIL_SERVER` (z. B. `mail.gmx.net`) und ggf. `MAIL_PORT` (465 oder 587) setzen.
-
-### 5. Erster Lauf
+### 4. Erster Lauf
 **Actions → Preise und Angebote → Run workflow.** Danach läuft alles automatisch.
 
 
@@ -84,7 +60,7 @@ Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf Git
 | `VERGLEICH` | Vergleichswert: `letzte_verkaeufe` (Mittel der letzten X Verkäufe, Standard), `letzter_verkauf`, `median` (PokeInvest) oder `pricecharting` |
 | `VERGLEICH_ANZAHL` | X = wie viele der neuesten PSA-9-Verkäufe (Standard 3) |
 | `VERGLEICH_MITTEL` | `durchschnitt` (Standard) oder `median` (robuster gegen Ausreißer) |
-| `MELDEN_UNTER_PROZENT` | E-Mail nur für Angebote unter diesem % des Vergleichswerts (100 = günstiger als der letzte Verkauf) |
+| `MELDEN_UNTER_PROZENT` | Meldung (Issue/Webseite) nur für Angebote unter diesem % des Vergleichswerts (100 = günstiger als der letzte Verkauf) |
 | `AUKTION_MELDEN_STUNDEN` | Auktionen nur melden, wenn sie in dieser Zeit enden (jetzt 24 Stunden) |
 | `EBAY_MARKT` / `EBAY_LIEFERLAND` | z. B. `"EBAY_DE"` bzw. `"DE"` für Lieferung nach Deutschland |
 | `FANATICS_AKTIV` | Fanatics an/aus (läuft einmal täglich; Credits werden in `daten/reef_credits.txt` mitgezählt) |

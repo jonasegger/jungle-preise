@@ -12,7 +12,7 @@ Läuft täglich per GitHub Actions (siehe .github/workflows/taeglich.yml):
    Fanatics Collect (über ReefAPI) für die gewählten Karten/Grades,
    verglichen mit dem Median.
 3. Bericht: Zusammenfassung im Actions-Lauf, bericht/angebote.html als Download,
-   und ein GitHub-Issue (= E-Mail an dich), wenn neue günstige Angebote auftauchen.
+   Webseite (GitHub Pages) und ein GitHub-Issue als Archiv, wenn neue günstige Angebote auftauchen.
 
 Schlüssel kommen aus GitHub-Secrets (Umgebungsvariablen):
     POKEINVEST_API_KEY   (nötig)
@@ -32,8 +32,6 @@ import html
 import json
 import os
 import re
-import smtplib
-from email.message import EmailMessage
 import sys
 import time
 from pathlib import Path
@@ -57,7 +55,7 @@ VERGLEICH_ANZAHL = 3            # bei "letzte_verkaeufe": so viele der neuesten 
 VERGLEICH_MITTEL = "durchschnitt"   # "durchschnitt" oder "median"
 # Alle drei lassen sich ohne Code-Änderung überschreiben: GitHub -> Settings -> Secrets and variables
 # -> Actions -> Reiter "Variables": VERGLEICH, VERGLEICH_ANZAHL, VERGLEICH_MITTEL
-MELDEN_UNTER_PROZENT = 100      # Issue/E-Mail nur für Angebote UNTER diesem % des Vergleichswerts
+MELDEN_UNTER_PROZENT = 100      # Issue nur für Angebote UNTER diesem % des Vergleichswerts
 ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Vergleichswerts
 AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb dieser Stunden enden
 
@@ -627,7 +625,6 @@ def fanatics_abschalten(grund):
         f"`daten/{FANATICS_AUS_DATEI.name}` im Repo löschen und `daten/{REEF_CREDITS_DATEI.name}` "
         f"auf 0 setzen bzw. `FANATICS_GRATIS_CREDITS` anpassen.\n", encoding="utf-8")
     print(f"Fanatics Collect abgeschaltet: {grund}")
-    mail_senden("Jungle 1st Ed.: Fanatics-Suche abgeschaltet", HINWEIS_DATEI.read_text(encoding="utf-8"))
 
 
 class GratisCreditsAufgebraucht(Exception):
@@ -1036,108 +1033,6 @@ def angebot_zusammenfassung(angebote, fehler):
     zusammenfassung(text)
 
 
-# ------------------------------------------------------------------ E-Mail
-def mail_einstellungen():
-    """Aus GitHub-Secrets: MAIL_ABSENDER, MAIL_PASSWORT, MAIL_AN (mehrere mit Komma),
-    optional MAIL_SERVER (Standard smtp.gmail.com) und MAIL_PORT (Standard 465)."""
-    absender = os.environ.get("MAIL_ABSENDER", "").strip()
-    passwort = os.environ.get("MAIL_PASSWORT", "").strip().replace(" ", "")
-    an = [x for x in re.split(r"[,;\s]+", os.environ.get("MAIL_AN", "")) if "@" in x]
-    server = os.environ.get("MAIL_SERVER", "").strip() or "smtp.gmail.com"
-    port = int(os.environ.get("MAIL_PORT", "").strip() or 465)
-    if not (absender and passwort and an):
-        return None
-    return absender, passwort, an, server, port
-
-
-def md_zu_text(text):
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1: \2", text)
-    return text.replace("**", "")
-
-
-def md_zu_html(text):
-    zeilen = []
-    for z in html.escape(text).split("\n"):
-        z = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', z)
-        z = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", z)
-        if z.startswith("- "):
-            z = f'<div style="margin-top:14px">• {z[2:]}</div>'
-        elif z.startswith("  "):
-            z = f'<div style="margin-left:14px;color:#444">{z.strip()}</div>'
-        elif z.strip():
-            z = f"<div>{z}</div>"
-        else:
-            z = "<div>&nbsp;</div>"
-        zeilen.append(z)
-    return ('<div style="font-family:system-ui,Arial,sans-serif;font-size:14px;line-height:1.45">'
-            + "".join(zeilen) + "</div>")
-
-
-def mail_empfaenger():
-    return [x for x in re.split(r"[,;\s]+", os.environ.get("MAIL_AN", "")) if "@" in x]
-
-
-def mailgun_senden(betreff, text):
-    """Versand über die Mailgun-API (wie im Projekt jan-pdf-scraper).
-    Secrets: MAILGUN_DOMAIN, MAILGUN_API_KEY, MAIL_AN; optional MAILGUN_REGION=eu."""
-    domain = os.environ.get("MAILGUN_DOMAIN", "").strip()
-    key = os.environ.get("MAILGUN_API_KEY", "").strip()
-    an = mail_empfaenger()
-    host = "api.eu.mailgun.net" if os.environ.get("MAILGUN_REGION", "").strip().lower() == "eu" else "api.mailgun.net"
-    ok = 0
-    for empfaenger in an:          # je Empfänger eine eigene E-Mail -> Adressen bleiben privat
-        try:
-            r = requests.post(f"https://{host}/v3/{domain}/messages", auth=("api", key), timeout=30,
-                              data={"from": f"Jungle Preise <mailgun@{domain}>", "to": empfaenger,
-                                    "subject": betreff, "text": md_zu_text(text), "html": md_zu_html(text)})
-            if r.status_code == 200:
-                ok += 1
-            else:
-                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
-        except Exception as e:
-            print(f"E-Mail an {empfaenger} fehlgeschlagen: {e}", file=sys.stderr)
-            zusammenfassung(f"**E-Mail an {md(empfaenger)} fehlgeschlagen:** {md(str(e))}")
-    print(f"E-Mail (Mailgun) verschickt an {ok} von {len(an)} Empfängern.")
-    return ok > 0
-
-
-def mail_senden(betreff, text):
-    if not mail_empfaenger():
-        print("E-Mail: Secret MAIL_AN (Empfänger) fehlt -> nicht verschickt.")
-        return False
-    if os.environ.get("MAILGUN_DOMAIN", "").strip() and os.environ.get("MAILGUN_API_KEY", "").strip():
-        return mailgun_senden(betreff, text)
-    cfg = mail_einstellungen()
-    if not cfg:
-        print("E-Mail: weder Mailgun (MAILGUN_DOMAIN/MAILGUN_API_KEY) noch SMTP "
-              "(MAIL_ABSENDER/MAIL_PASSWORT) eingerichtet -> nicht verschickt.")
-        return False
-    absender, passwort, an, server, port = cfg
-    msg = EmailMessage()
-    msg["Subject"] = betreff
-    msg["From"] = absender
-    msg["To"] = absender
-    msg["Bcc"] = ", ".join(an)          # Empfänger sehen sich gegenseitig nicht
-    msg.set_content(md_zu_text(text))
-    msg.add_alternative(md_zu_html(text), subtype="html")
-    try:
-        if port == 465:
-            with smtplib.SMTP_SSL(server, port, timeout=30) as smtp:
-                smtp.login(absender, passwort)
-                smtp.send_message(msg)
-        else:
-            with smtplib.SMTP(server, port, timeout=30) as smtp:
-                smtp.starttls()
-                smtp.login(absender, passwort)
-                smtp.send_message(msg)
-    except Exception as e:
-        print(f"E-Mail fehlgeschlagen: {e}", file=sys.stderr)
-        zusammenfassung(f"**E-Mail fehlgeschlagen:** {md(str(e))}")
-        return False
-    print(f"E-Mail verschickt an {len(an)} Empfänger.")
-    return True
-
-
 def melden(angebote):
     """Neue günstige Angebote -> bericht/neue_angebote.md (daraus macht der Workflow ein Issue)."""
     gemeldet = []
@@ -1186,10 +1081,6 @@ def melden(angebote):
         [jetzt().strftime("%Y-%m-%d %H:%M"), a["quelle"], a["nr"], a["name"], a["grade"],
          f'{(a["gesamt_usd"] or a["gesamt"]):.2f}', f'{a["prozent"]:.0f}', a.get("vergleich_text", ""),
          a["titel"], a["link"]] for a in neu])
-    top = neu[0]
-    betreff = (f'Jungle 1st Ed.: {len(neu)} neue{"s" if len(neu) == 1 else ""} Angebot{"" if len(neu) == 1 else "e"} – '
-               f'{top["name"]} {top["grade"]} {geld(top["gesamt_usd"] or top["gesamt"])} ({top["prozent"]:.0f} %)')
-    mail_senden(betreff, text)
     DATEN.mkdir(exist_ok=True)
     GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
     print(f"{len(neu)} neue Angebote -> Issue.")
@@ -1269,14 +1160,7 @@ def main():
     ap.add_argument("--preise", action="store_true", help="PokeInvest-Preise abfragen")
     ap.add_argument("--angebote", action="store_true", help="eBay/Fanatics-Angebote suchen")
     ap.add_argument("--key-anfordern", metavar="EMAIL", help="Kostenlosen PokeInvest-Key holen")
-    ap.add_argument("--test-mail", action="store_true", help="Test-E-Mail an alle Empfänger schicken")
     args = ap.parse_args()
-
-    if args.test_mail:
-        ok = mail_senden("Jungle 1st Ed.: Test-E-Mail",
-                         "Test: Wenn diese E-Mail angekommen ist, funktionieren die Meldungen für neue Angebote.\n\n"
-                         f"Empfänger: {len(mail_empfaenger())} Adresse(n).\n")
-        sys.exit(0 if ok else 1)
 
     if args.key_anfordern:
         return key_anfordern(args.key_anfordern)
