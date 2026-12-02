@@ -75,8 +75,8 @@ KARTEN = [  # Nr, Name, PokeInvest-Seite (für Links)
     (15, "Vileplume",  "jungle/vileplume-1st-edition-15"),
     (16, "Wigglytuff", "jungle/wigglytuff-1st-edition-16"),
 ]
-# Numerische PokeInvest-IDs für die API (stehen auf jeder Kartenseite im Link
-# "compare-grading-companies?card_id=...")
+# PokeInvest-IDs für die API (abgefragt als pi_<Nummer>; die Nummer steht auf jeder
+# Kartenseite im Link "compare-grading-companies?card_id=...")
 API_ID = {1: 35630, 2: 35641, 3: 35650, 4: 35661, 5: 35666, 6: 35680, 7: 35684, 8: 35699,
           9: 35705, 10: 35718, 11: 35724, 12: 35734, 13: 35739, 14: 35746, 15: 35750, 16: 35756}
 # ================================================================================
@@ -263,7 +263,7 @@ def preise_lauf(key):
     neue, fehler = [], 0
     for i, (nr, name, kid) in enumerate(offen):
         try:
-            daten = preise_holen(s, API_ID[nr])
+            daten = preise_holen(s, f"pi_{API_ID[nr]}")
         except Exception as e:
             fehler += 1
             print(f"  #{nr:<2} {name:<11} Fehler: {e}", file=sys.stderr)
