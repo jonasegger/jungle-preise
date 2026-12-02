@@ -40,12 +40,30 @@ jobs:
                   print(f"  {pid}: {td.get_text(' ', strip=True) if td else 'FEHLT'}")
               ids = sorted({d.get("id") for d in soup.find_all(id=re.compile("completed-auctions"))})
               print("Verkaufs-Bereiche:", ids)
-              box = soup.find(id="completed-auctions-graded")
+              box = soup.find(id="completed-auctions-condition")
               if box:
+                  print("Bereich-Tag:", box.name, box.get("class"), "| Kinder:",
+                        [(c.name, c.get("id"), c.get("class")) for c in box.find_all(recursive=False)][:15])
                   zeilen = box.find_all("tr")
-                  print(f"Grade-9-Tabelle: {len(zeilen)} Zeilen")
-                  for tr in zeilen[:6]:
+                  print(f"Zeilen gesamt: {len(zeilen)}")
+                  for tr in zeilen[:4]:
                       print("  TEXT:", " | ".join(td.get_text(" ", strip=True) for td in tr.find_all(["td", "th"]))[:300])
                   if len(zeilen) > 1:
-                      print("  HTML Zeile 1:", str(zeilen[1])[:1500])
+                      print("  HTML Zeile 1:", str(zeilen[1])[:2500])
+              # Wo stehen PSA-9-Verkäufe? Erste Fundstelle mit Umgebung
+              for tr in soup.find_all("tr"):
+                  t = tr.get_text(" ", strip=True)
+                  if re.search(r"PSA\s*9(?![\d.])", t):
+                      eltern = [(p.name, p.get("id"), p.get("class")) for p in tr.parents][:6]
+                      print("\nPSA-9-Zeile:", t[:300])
+                      print("  Eltern:", eltern)
+                      print("  HTML:", str(tr)[:2500])
+                      break
+              # Auswahl-Tabs / Filter für Grades
+              for el in soup.find_all(attrs={"data-condition": True})[:15]:
+                  print("data-condition:", el.name, el.get("data-condition"), el.get_text(" ", strip=True)[:60])
+              for sel in soup.find_all("select")[:5]:
+                  print("select:", sel.get("id"), sel.get("name"),
+                        [(o.get("value"), o.get_text(strip=True)) for o in sel.find_all("option")][:20])
               time.sleep(3)
+              break   # eine Karte reicht für die Strukturanalyse
