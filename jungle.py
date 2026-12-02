@@ -970,6 +970,9 @@ def melden(angebote):
                    f'[PriceCharting]({pc_url(a["nr"], a["name"])})\n')
     text += ("\nTitel wurden automatisch gefiltert – vor dem Kauf Bilder, Kartennummer, "
              "1st-Edition-Symbol und PSA-Zertifikat prüfen.\n")
+    besitzer = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    if besitzer:   # Erwähnung -> GitHub schickt die Benachrichtigung auch ohne "Watch" per E-Mail
+        text += f"\n@{besitzer}\n"
     BERICHT.mkdir(exist_ok=True)
     ISSUE_DATEI.write_text(text, encoding="utf-8")
     DATEN.mkdir(exist_ok=True)

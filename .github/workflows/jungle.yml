@@ -60,14 +60,16 @@ jobs:
         run: |
           gh issue create \
             --title "Neue Angebote $(TZ=Europe/Berlin date '+%d.%m.%Y %H:%M')" \
-            --body-file bericht/neue_angebote.md
+            --body-file bericht/neue_angebote.md \
+            --assignee "${{ github.repository_owner }}"
 
       - name: Issue für Hinweise (z. B. Fanatics abgeschaltet)
         if: always() && hashFiles('bericht/hinweis.md') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue create --title "Hinweis - Fanatics Collect abgeschaltet" --body-file bericht/hinweis.md
+          gh issue create --title "Hinweis - Fanatics Collect abgeschaltet" --body-file bericht/hinweis.md \
+            --assignee "${{ github.repository_owner }}"
 
       - name: Daten im Repo speichern
         if: always()
