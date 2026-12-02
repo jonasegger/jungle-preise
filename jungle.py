@@ -787,6 +787,8 @@ def karte_passt(titel, nr, name):
         return False
     if any(w in t for w in TITEL_AUSSCHLUSS):
         return False
+    if any(re.search(name_muster(n2), t) for nr2, n2, _ in KARTEN if nr2 != nr):
+        return False                       # mehrere Karten im Titel -> Paket/Lot
     nummern = re.findall(r"(?<!\d)0?(\d{1,2})\s*/\s*64(?!\d)", t) + re.findall(r"#\s*0?(\d{1,2})\b", t)
     if nummern and str(nr) not in nummern:
         return False
