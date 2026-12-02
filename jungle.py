@@ -57,7 +57,7 @@ FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits 
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
 
-KARTEN = [  # Nr, Name, PokeInvest-ID
+KARTEN = [  # Nr, Name, PokeInvest-Seite (für Links)
     (1,  "Clefable",   "jungle/clefable-1st-edition-1"),
     (2,  "Electrode",  "jungle/electrode-1st-edition-2"),
     (3,  "Flareon",    "jungle/flareon-1st-edition-3"),
@@ -75,6 +75,10 @@ KARTEN = [  # Nr, Name, PokeInvest-ID
     (15, "Vileplume",  "jungle/vileplume-1st-edition-15"),
     (16, "Wigglytuff", "jungle/wigglytuff-1st-edition-16"),
 ]
+# Numerische PokeInvest-IDs für die API (stehen auf jeder Kartenseite im Link
+# "compare-grading-companies?card_id=...")
+API_ID = {1: 35630, 2: 35641, 3: 35650, 4: 35661, 5: 35666, 6: 35680, 7: 35684, 8: 35699,
+          9: 35705, 10: 35718, 11: 35724, 12: 35734, 13: 35739, 14: 35746, 15: 35750, 16: 35756}
 # ================================================================================
 
 BASIS = "https://www.pokeinvest.io"
@@ -259,7 +263,7 @@ def preise_lauf(key):
     neue, fehler = [], 0
     for i, (nr, name, kid) in enumerate(offen):
         try:
-            daten = preise_holen(s, kid)
+            daten = preise_holen(s, API_ID[nr])
         except Exception as e:
             fehler += 1
             print(f"  #{nr:<2} {name:<11} Fehler: {e}", file=sys.stderr)
