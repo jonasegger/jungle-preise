@@ -29,8 +29,9 @@ print("\n================ The Card API ================")
 if not key:
     print("Secret CARDAPI_KEY fehlt -> übersprungen")
 else:
-    for q, ab, limit in (("Venomoth Jungle 1st Edition PSA 9", "2026-09-01", 50),
-                         ("Jungle 1st Edition PSA 9", "2026-11-25", 100)):
+    for q, ab, limit in (("Venomoth", "2026-08-01", 100),
+                         ("Venomoth PSA 9", "2026-08-01", 100),
+                         ("Jungle 1st Edition Holo PSA 9", "2026-10-01", 200)):
         try:
             r = requests.get("https://www.thecardapi.com/api/v1/market/sales", timeout=60,
                              headers={"x-market-api-key": key},
@@ -40,11 +41,14 @@ else:
             if r.status_code != 200 or not d:
                 print("  ", r.text[:600])
                 continue
-            json_anfang(d)
             rows = d.get("data") or d.get("sales") or []
+            if rows:
+                print("  Felder:", json.dumps(rows[0], ensure_ascii=False)[:900])
+            print("  total:", d.get("total"), "| weitere Schlüssel:", [k for k in d if k != "data"])
             rows.sort(key=lambda x: str(x.get("sale_date", "")), reverse=True)
-            zeigen(q, [f'{x.get("sale_date")}  ${x.get("sale_price")}  {x.get("listing_type", ""):<10} '
-                       f'{x.get("platform", "")}  {kurz(x.get("title"))}' for x in rows])
+            zeigen(q, [f'{x.get("sale_date")}  ${x.get("price_usd")}  (orig {x.get("original_price")})  '
+                       f'{x.get("listing_type", ""):<11} {x.get("platform", ""):<16} {kurz(x.get("title"), 90)}'
+                       for x in rows if "venomoth" in (x.get("title") or "").lower() or q.startswith("Jungle")])
         except Exception as e:
             print("  Fehler:", e)
 
