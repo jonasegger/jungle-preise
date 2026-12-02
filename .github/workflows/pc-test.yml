@@ -14,56 +14,42 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests beautifulsoup4
-      - name: PriceCharting-Seiten abrufen
+      - name: Adressen aller 16 Karten prüfen
         shell: python
         run: |
           import re, time, requests
           from bs4 import BeautifulSoup
           s = requests.Session()
-          s.headers.update({
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                            "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-              "Accept-Language": "en-US,en;q=0.9",
-          })
-          for slug in ["pinsir-1st-edition-9", "flareon-1st-edition-3", "snorlax-1st-edition-11"]:
-              url = f"https://www.pricecharting.com/game/pokemon-jungle/{slug}"
-              r = s.get(url, timeout=30)
-              print(f"\n================ {slug}: HTTP {r.status_code}, {len(r.text)} Zeichen")
-              if r.status_code != 200:
-                  print(r.text[:500]); continue
-              soup = BeautifulSoup(r.text, "html.parser")
-              h1 = soup.find("h1")
-              print("Titel:", " ".join(h1.get_text(" ", strip=True).split()) if h1 else "?")
-              for pid in ["used_price", "complete_price", "new_price", "graded_price",
-                          "box_only_price", "manual_only_price"]:
-                  td = soup.find(id=pid)
-                  print(f"  {pid}: {td.get_text(' ', strip=True) if td else 'FEHLT'}")
-              ids = sorted({d.get("id") for d in soup.find_all(id=re.compile("completed-auctions"))})
-              print("Verkaufs-Bereiche:", ids)
-              box = soup.find(id="completed-auctions-condition")
-              if box:
-                  print("Bereich-Tag:", box.name, box.get("class"), "| Kinder:",
-                        [(c.name, c.get("id"), c.get("class")) for c in box.find_all(recursive=False)][:15])
-                  zeilen = box.find_all("tr")
-                  print(f"Zeilen gesamt: {len(zeilen)}")
-                  for tr in zeilen[:4]:
-                      print("  TEXT:", " | ".join(td.get_text(" ", strip=True) for td in tr.find_all(["td", "th"]))[:300])
-                  if len(zeilen) > 1:
-                      print("  HTML Zeile 1:", str(zeilen[1])[:2500])
-              # Wo stehen PSA-9-Verkäufe? Erste Fundstelle mit Umgebung
-              for tr in soup.find_all("tr"):
-                  t = tr.get_text(" ", strip=True)
-                  if re.search(r"PSA\s*9(?![\d.])", t):
-                      eltern = [(p.name, p.get("id"), p.get("class")) for p in tr.parents][:6]
-                      print("\nPSA-9-Zeile:", t[:300])
-                      print("  Eltern:", eltern)
-                      print("  HTML:", str(tr)[:2500])
+          s.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                          "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                            "Accept-Language": "en-US,en;q=0.9"})
+          karten = [(1, ["clefable"]), (2, ["electrode"]), (3, ["flareon"]), (4, ["jolteon"]),
+                    (5, ["kangaskhan"]), (6, ["mr-mime", "mr.-mime", "mrmime"]), (7, ["nidoqueen"]),
+                    (8, ["pidgeot"]), (9, ["pinsir"]), (10, ["scyther"]), (11, ["snorlax"]),
+                    (12, ["vaporeon"]), (13, ["venomoth"]), (14, ["victreebel"]), (15, ["vileplume"]),
+                    (16, ["wigglytuff"])]
+          for nr, namen in karten:
+              for n in namen:
+                  slug = f"{n}-1st-edition-{nr}"
+                  r = s.get(f"https://www.pricecharting.com/game/pokemon-jungle/{slug}", timeout=30)
+                  titel, wert, psa9, neu = "-", "-", 0, "-"
+                  if r.status_code == 200:
+                      soup = BeautifulSoup(r.text, "html.parser")
+                      h1 = soup.find("h1")
+                      titel = " ".join(h1.get_text(" ", strip=True).split()) if h1 else "?"
+                      td = soup.find(id="graded_price")
+                      wert = td.find("span", class_="price").get_text(strip=True) if td and td.find("span", class_="price") else "-"
+                      box = soup.find("div", class_="completed-auctions-graded")
+                      daten = []
+                      if box:
+                          for tr in box.find_all("tr"):
+                              a = tr.find("td", class_="title")
+                              d = tr.find("td", class_="date")
+                              if a and d and re.search(r"\bPSA\s*9(?![\d.])", a.get_text(" ", strip=True)):
+                                  daten.append(d.get_text(strip=True))
+                      psa9, neu = len(daten), (max(daten) if daten else "-")
+                  print(f"#{nr:<2} {slug:<28} HTTP {r.status_code} | {titel[:45]:<45} | Grade 9: {wert:<10} | "
+                        f"PSA-9-Verkäufe: {psa9:>2}, neuester {neu}")
+                  time.sleep(3)
+                  if r.status_code == 200:
                       break
-              # Auswahl-Tabs / Filter für Grades
-              for el in soup.find_all(attrs={"data-condition": True})[:15]:
-                  print("data-condition:", el.name, el.get("data-condition"), el.get_text(" ", strip=True)[:60])
-              for sel in soup.find_all("select")[:5]:
-                  print("select:", sel.get("id"), sel.get("name"),
-                        [(o.get("value"), o.get_text(strip=True)) for o in sel.find_all("option")][:20])
-              time.sleep(3)
-              break   # eine Karte reicht für die Strukturanalyse
