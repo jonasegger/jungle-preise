@@ -7,7 +7,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | PSA 8 / 9 / 10 Mediane aller 16 Holos | täglich 07:17 Uhr | [PokeInvest](https://www.pokeinvest.io) (kostenlos) |
 | PSA-9-Wert + einzelne PSA-9-Verkäufe (inkl. echter Best-Offer-Preise) | täglich 07:17 Uhr | [PriceCharting](https://www.pricecharting.com) (Webseite, kostenlos) |
 | Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
-| Fanatics Collect | **ausgeschaltet** | ReefAPI wäre nach dem Startguthaben kostenpflichtig; einschalten mit `FANATICS_AKTIV = True` (schaltet sich vor Ende der Gratis-Credits selbst ab) |
+| Angebote PSA 9 auf Fanatics Collect | täglich 07:17 Uhr | [ReefAPI](https://reefapi.com), nur Gratis-Credits: reicht ca. 8 Monate, schaltet sich vor Kosten selbst ab |
 
 **Ergebnisse**
 - **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
@@ -60,7 +60,7 @@ Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf Git
 | `MELDEN_UNTER_PROZENT` | E-Mail nur für Angebote unter diesem % des Vergleichswerts (100 = günstiger als der letzte Verkauf) |
 | `AUKTION_MELDEN_STUNDEN` | Auktionen nur melden, wenn sie in dieser Zeit enden (jetzt 24 Stunden) |
 | `EBAY_MARKT` / `EBAY_LIEFERLAND` | z. B. `"EBAY_DE"` bzw. `"DE"` für Lieferung nach Deutschland |
-| `FANATICS_ALLE_STUNDEN` | wie oft Fanatics abgefragt wird (jetzt alle 4 Stunden) |
+| `FANATICS_AKTIV` | Fanatics an/aus (läuft einmal täglich; Credits werden in `daten/reef_credits.txt` mitgezählt) |
 
 Die Uhrzeiten stehen in [`.github/workflows/jungle.yml`](.github/workflows/jungle.yml) (in UTC).
 
@@ -68,7 +68,7 @@ Die Uhrzeiten stehen in [`.github/workflows/jungle.yml`](.github/workflows/jungl
 - **GitHub Actions** (privates Repo): 2.000 Gratis-Minuten/Monat. Stündlich + täglich ≈ 750–800 Minuten.
 - **eBay**: 5.000 Abfragen/Tag; stündlich × 14 Karten = 336/Tag.
 - **PokeInvest**: 1.000 Abfragen/Monat; täglich × 16 Karten ≈ 480/Monat.
-- **ReefAPI**: ca. 4 Credits pro Fanatics-Abfrage; alle 4 Stunden ≈ 720 Credits/Monat.
+- **ReefAPI**: ca. 4 Credits pro Tag (1× täglich) → die 1.000 Gratis-Credits reichen ca. 8 Monate. Kurz vor Ende schaltet sich Fanatics automatisch ab (Hinweis per Issue) – es entstehen nie Kosten.
 - Geplante Läufe können sich bei GitHub zu Stoßzeiten um einige Minuten verspäten.
 
 Angebote werden automatisch gefiltert (falscher Grade, Non-Holo, Unlimited, No Symbol, Japanisch, Konvolute …).

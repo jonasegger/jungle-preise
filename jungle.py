@@ -56,11 +56,10 @@ AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb diese
 EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
 PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricecharting.com (Webseite)
-FANATICS_AKTIV = False          # ausgeschaltet (ReefAPI kostet nach dem Startguthaben); True = wieder an
+FANATICS_AKTIV = True           # einmal täglich (07:17) mit den Gratis-Credits; schaltet sich vor Kosten selbst ab
 FANATICS_GRATIS_CREDITS = 1000  # ReefAPI-Startguthaben; Fanatics schaltet sich ab, bevor es verbraucht ist
 FANATICS_CREDITS_RESERVE = 20   # so viele Credits bleiben sicherheitshalber übrig
 FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
-FANATICS_ALLE_STUNDEN = 4       # Fanatics nur alle 4 Stunden abfragen (spart ReefAPI-Credits)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
@@ -508,10 +507,10 @@ def reef_key():
 
 
 def fanatics_jetzt():
-    """Fanatics nur alle 4 Stunden (ReefAPI-Credits sparen); manuell gestartet: immer."""
-    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" or not IN_ACTIONS:
-        return True
-    return jetzt().hour % FANATICS_ALLE_STUNDEN == 0
+    """Fanatics nur im täglichen Lauf (und bei manuellem Start) -> ca. 4 Credits pro Tag.
+    Der Workflow setzt FANATICS_JETZT=true/false; lokal immer."""
+    wert = os.environ.get("FANATICS_JETZT")
+    return True if wert is None else wert.strip().lower() == "true"
 
 
 # ------------------------------------------------------------------ eBay
@@ -883,7 +882,7 @@ def angebote_lauf():
         angebote += f_angebote
         fehler += f_fehler
     else:
-        print(f"Fanatics Collect: nur alle {FANATICS_ALLE_STUNDEN} Stunden -> diesmal übersprungen.")
+        print("Fanatics Collect: nur im täglichen Lauf (07:17) -> diesmal übersprungen.")
 
     vergleich_setzen(angebote, mediane)
     angebote.sort(key=lambda a: (a["prozent"] is None, a["prozent"] or 0))

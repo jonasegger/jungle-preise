@@ -3,8 +3,8 @@ name: Preise und Angebote
 on:
   schedule:
     # Zeiten in UTC. Deutsche Winterzeit = UTC+1, Sommerzeit = UTC+2.
-    - cron: "17 6 * * *"   # täglich 07:17 Uhr (Winterzeit): PokeInvest-Preise + Angebote
-    - cron: "41 * * * *"   # stündlich zur Minute 41: eBay (+ Fanatics alle 4 Stunden)
+    - cron: "17 6 * * *"   # täglich 07:17 Uhr (Winterzeit): Preise + Angebote inkl. Fanatics
+    - cron: "41 * * * *"   # stündlich zur Minute 41: eBay
   workflow_dispatch:       # "Run workflow"-Knopf: Preise + Angebote sofort
 
 permissions:
@@ -40,6 +40,8 @@ jobs:
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
           REEF_API_KEY: ${{ secrets.REEF_API_KEY }}
+          # Fanatics nur im täglichen Lauf oder bei manuellem Start (spart Gratis-Credits)
+          FANATICS_JETZT: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *' }}
         run: python jungle.py --angebote
 
       - name: Bericht als Download (angebote.html)
