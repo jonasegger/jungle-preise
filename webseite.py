@@ -154,18 +154,46 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                   "<th class='c'>Angebotssuche</th></tr></thead><tbody>" + "".join(zeilen) + "</tbody></table>")
 
     # ---- Aktuelle Angebote
-    zeig = [a for a in angebote if a.get("prozent") is not None and a["prozent"] <= 130]
-    az = []
-    for a in zeig:
-        az.append(f'<tr class="{prozent_klasse(a["prozent"])}"><td class="r"><b>{a["prozent"]:.0f} %</b></td>'
-                  f'<td>{E(a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
-                  f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
-                  f'<td>{E(a.get("vergleich_text") or "")}</td><td>{E(a["typ"])}</td>'
-                  f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a></td></tr>')
-    angebote_html = ((f"<table><thead><tr><th class='r'>%</th><th>Quelle</th><th>Karte</th><th class='r'>Preis inkl. "
-                      f"Versand/Aufgeld</th><th>Vergleich</th><th>Art</th><th>Angebot</th></tr></thead><tbody>"
-                      + "".join(az) + "</tbody></table>") if az else
-                     '<p class="leise">Zurzeit keine Angebote bis 130 % des Vergleichswerts.</p>')
+    def ende_wert(a):
+        e = a.get("ende_dt")
+        if isinstance(e, str):
+            try:
+                e = dt.datetime.fromisoformat(e)
+            except ValueError:
+                e = None
+        return e
+
+    def zeile(a, auktion=False):
+        e = ende_wert(a)
+        ende = e.strftime("%d.%m. %H:%M") if e else ""
+        rest = ""
+        if e:
+            jetzt_ = dt.datetime.now(e.tzinfo)
+            std = (e - jetzt_).total_seconds() / 3600
+            rest = f"in {std:.0f} Std." if std < 48 else f"in {std / 24:.0f} Tagen"
+        klasse = prozent_klasse(a["prozent"]) if (not auktion or (e and std <= 24)) else ""
+        spalte_art = (f'<td class="r">{ende}<br><span class="leise">{rest}</span></td>' if auktion
+                      else f'<td>{E(a["typ"])}</td>')
+        return (f'<tr class="{klasse}"><td class="r"><b>{a["prozent"]:.0f} %</b></td>'
+                f'<td>{E(a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
+                f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
+                f'<td>{E(a.get("vergleich_text") or "")}</td>{spalte_art}'
+                f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a></td></tr>')
+
+    mit_wert = [a for a in angebote if a.get("prozent") is not None]
+    sofort = [a for a in mit_wert if not a.get("auktion") and a["prozent"] <= 130]
+    auktionen = sorted([a for a in mit_wert if a.get("auktion")],
+                       key=lambda a: ende_wert(a) or dt.datetime.max.replace(tzinfo=dt.timezone.utc))
+    kopf = ("<table><thead><tr><th class='r'>%</th><th>Quelle</th><th>Karte</th><th class='r'>{preis}</th>"
+            "<th>Vergleich</th><th{r}>{art}</th><th>Angebot</th></tr></thead><tbody>")
+    angebote_html = (
+        "<h3>Sofortkauf / Buy Now (bis 130 %)</h3>"
+        + ((kopf.format(preis="Preis inkl. Versand", r="", art="Art") + "".join(zeile(a) for a in sofort)
+            + "</tbody></table>") if sofort else '<p class="leise">Zurzeit keine Sofortkauf-Angebote bis 130 %.</p>')
+        + "<h3 style='margin-top:18px'>Laufende Auktionen</h3>"
+          "<p class='leise'>Aktuelles Gebot – steigt meist bis zum Ende. Farbig markiert erst in den letzten 24 Stunden.</p>"
+        + ((kopf.format(preis="Aktuelles Gebot", r=" class='r'", art="Endet") + "".join(zeile(a, True) for a in auktionen)
+            + "</tbody></table>") if auktionen else '<p class="leise">Zurzeit keine laufenden Auktionen.</p>'))
     fan_txt = f" · Fanatics-Angebote Stand {E(fanatics_stand)}" if fanatics_stand else ""
 
     # ---- Verlauf gemeldeter Angebote
@@ -226,8 +254,8 @@ tr.gut td{{background:var(--gut)}} tr.ok td{{background:var(--ok)}}
 <p class="leise">Stand {E(stand)} · PSA 9 · Vergleichswert: {E(vergleich_text)}{fan_txt}</p>
 <nav><a href="#angebote">Angebote</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
 
-<h2 id="angebote">Aktuelle Angebote (bis 130 %)</h2>
-<p class="leise">Grün = unter 90 %, gelb = unter 100 % des Vergleichswerts. Auktionen: aktuelles Gebot (Fanatics inkl. Aufgeld).</p>
+<h2 id="angebote">Aktuelle Angebote</h2>
+<p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.</p>
 <div class="tabelle">{angebote_html}</div>
 
 <h2 id="uebersicht">Übersicht</h2>
