@@ -10,7 +10,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | Angebote PSA 9 auf Fanatics Collect | täglich 07:17 Uhr | [ReefAPI](https://reefapi.com), nur Gratis-Credits: reicht über ein Jahr, schaltet sich vor Kosten selbst ab |
 
 **Ergebnisse**
-- **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
+- **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → **E-Mail an alle Empfänger** (z. B. dich und deinen Bruder) + Issue als Archiv. Jedes Angebot wird nur einmal gemeldet; ohne neue Angebote keine E-Mail.
 - **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.
 - **Alle Angebote als Webseite**: im Lauf unten bei *Artifacts* → `angebote` herunterladen → `angebote.html` öffnen.
 - **Preisverlauf**: [`daten/preise.csv`](daten/preise.csv) (wird täglich ergänzt, in Excel öffnen: Trennzeichen `;`).
@@ -40,11 +40,23 @@ Die Keys erlauben nur das Lesen öffentlicher Angebote – keine Käufe, kein Zu
 Auf [reefapi.com](https://reefapi.com) registrieren → Key als Secret `REEF_API_KEY` anlegen.
 Ohne diesen Key wird Fanatics einfach übersprungen.
 
-### 4. Erster Lauf
+### 4. E-Mail-Versand (an beliebig viele Adressen)
+Die Meldungen werden von einem E-Mail-Konto aus verschickt – am einfachsten ein Gmail-Konto
+(gern ein eigenes nur dafür):
+1. Im Google-Konto die **Bestätigung in zwei Schritten** einschalten.
+2. Unter **myaccount.google.com/apppasswords** ein **App-Passwort** erstellen (16 Zeichen).
+3. Drei Secrets anlegen:
+   - `MAIL_ABSENDER` = die Gmail-Adresse
+   - `MAIL_PASSWORT` = das App-Passwort (nicht das normale Passwort)
+   - `MAIL_AN` = alle Empfänger, mit Komma getrennt, z. B. `ich@example.com, bruder@example.com`
+4. Test: **Actions → Preise und Angebote → Run workflow →** Haken bei *Nur eine Test-E-Mail* → **Run workflow**.
+
+Weitere Empfänger später: einfach das Secret `MAIL_AN` bearbeiten. Die Empfänger sehen sich gegenseitig nicht (Bcc).
+Anderer Anbieter statt Gmail: zusätzlich `MAIL_SERVER` (z. B. `mail.gmx.net`) und ggf. `MAIL_PORT` (465 oder 587) setzen.
+
+### 5. Erster Lauf
 **Actions → Preise und Angebote → Run workflow.** Danach läuft alles automatisch.
 
-### 5. E-Mails sicherstellen
-Oben im Repo auf **Watch** → **All Activity** (oder *Custom → Issues*). Dann kommt bei jedem neuen Issue eine E-Mail.
 
 ---
 

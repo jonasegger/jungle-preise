@@ -6,6 +6,11 @@ on:
     - cron: "17 6 * * *"   # täglich 07:17 Uhr (Winterzeit): Preise + Angebote inkl. Fanatics
     - cron: "41 * * * *"   # stündlich zur Minute 41: eBay
   workflow_dispatch:       # "Run workflow"-Knopf: Preise + Angebote sofort
+    inputs:
+      test_mail:
+        description: "Nur eine Test-E-Mail an alle Empfänger schicken"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # daten/ zurück ins Repo speichern
@@ -29,17 +34,33 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: Test-E-Mail (nur wenn beim Start angehakt)
+        if: inputs.test_mail
+        env:
+          MAIL_ABSENDER: ${{ secrets.MAIL_ABSENDER }}
+          MAIL_PASSWORT: ${{ secrets.MAIL_PASSWORT }}
+          MAIL_AN: ${{ secrets.MAIL_AN }}
+          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+          MAIL_PORT: ${{ secrets.MAIL_PORT }}
+        run: python jungle.py --test-mail
+
       - name: PokeInvest-Preise (täglich)
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.test_mail) || github.event.schedule == '17 6 * * *'
         env:
           POKEINVEST_API_KEY: ${{ secrets.POKEINVEST_API_KEY }}
         run: python jungle.py --preise
 
       - name: Angebote auf eBay und Fanatics Collect
+        if: ${{ !inputs.test_mail }}
         env:
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
           REEF_API_KEY: ${{ secrets.REEF_API_KEY }}
+          MAIL_ABSENDER: ${{ secrets.MAIL_ABSENDER }}
+          MAIL_PASSWORT: ${{ secrets.MAIL_PASSWORT }}
+          MAIL_AN: ${{ secrets.MAIL_AN }}
+          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+          MAIL_PORT: ${{ secrets.MAIL_PORT }}
           # Fanatics nur im täglichen Lauf oder bei manuellem Start (spart Gratis-Credits)
           FANATICS_JETZT: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *' }}
         run: python jungle.py --angebote
@@ -60,16 +81,14 @@ jobs:
         run: |
           gh issue create \
             --title "Neue Angebote $(TZ=Europe/Berlin date '+%d.%m.%Y %H:%M')" \
-            --body-file bericht/neue_angebote.md \
-            --assignee "${{ github.repository_owner }}"
+            --body-file bericht/neue_angebote.md
 
       - name: Issue für Hinweise (z. B. Fanatics abgeschaltet)
         if: always() && hashFiles('bericht/hinweis.md') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue create --title "Hinweis - Fanatics Collect abgeschaltet" --body-file bericht/hinweis.md \
-            --assignee "${{ github.repository_owner }}"
+          gh issue create --title "Hinweis - Fanatics Collect abgeschaltet" --body-file bericht/hinweis.md
 
       - name: Daten im Repo speichern
         if: always()

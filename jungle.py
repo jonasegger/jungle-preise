@@ -31,6 +31,8 @@ import datetime as dt
 import html
 import os
 import re
+import smtplib
+from email.message import EmailMessage
 import sys
 import time
 from pathlib import Path
@@ -607,6 +609,7 @@ def fanatics_abschalten(grund):
         f"`daten/{FANATICS_AUS_DATEI.name}` im Repo löschen und `daten/{REEF_CREDITS_DATEI.name}` "
         f"auf 0 setzen bzw. `FANATICS_GRATIS_CREDITS` anpassen.\n", encoding="utf-8")
     print(f"Fanatics Collect abgeschaltet: {grund}")
+    mail_senden("Jungle 1st Ed.: Fanatics-Suche abgeschaltet", HINWEIS_DATEI.read_text(encoding="utf-8"))
 
 
 class GratisCreditsAufgebraucht(Exception):
@@ -929,6 +932,74 @@ def angebot_zusammenfassung(angebote, fehler):
     zusammenfassung(text)
 
 
+# ------------------------------------------------------------------ E-Mail
+def mail_einstellungen():
+    """Aus GitHub-Secrets: MAIL_ABSENDER, MAIL_PASSWORT, MAIL_AN (mehrere mit Komma),
+    optional MAIL_SERVER (Standard smtp.gmail.com) und MAIL_PORT (Standard 465)."""
+    absender = os.environ.get("MAIL_ABSENDER", "").strip()
+    passwort = os.environ.get("MAIL_PASSWORT", "").strip().replace(" ", "")
+    an = [x for x in re.split(r"[,;\s]+", os.environ.get("MAIL_AN", "")) if "@" in x]
+    server = os.environ.get("MAIL_SERVER", "").strip() or "smtp.gmail.com"
+    port = int(os.environ.get("MAIL_PORT", "").strip() or 465)
+    if not (absender and passwort and an):
+        return None
+    return absender, passwort, an, server, port
+
+
+def md_zu_text(text):
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1: \2", text)
+    return text.replace("**", "")
+
+
+def md_zu_html(text):
+    zeilen = []
+    for z in html.escape(text).split("\n"):
+        z = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', z)
+        z = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", z)
+        if z.startswith("- "):
+            z = f'<div style="margin-top:14px">• {z[2:]}</div>'
+        elif z.startswith("  "):
+            z = f'<div style="margin-left:14px;color:#444">{z.strip()}</div>'
+        elif z.strip():
+            z = f"<div>{z}</div>"
+        else:
+            z = "<div>&nbsp;</div>"
+        zeilen.append(z)
+    return ('<div style="font-family:system-ui,Arial,sans-serif;font-size:14px;line-height:1.45">'
+            + "".join(zeilen) + "</div>")
+
+
+def mail_senden(betreff, text):
+    cfg = mail_einstellungen()
+    if not cfg:
+        print("E-Mail: Secrets MAIL_ABSENDER / MAIL_PASSWORT / MAIL_AN fehlen -> nicht verschickt.")
+        return False
+    absender, passwort, an, server, port = cfg
+    msg = EmailMessage()
+    msg["Subject"] = betreff
+    msg["From"] = absender
+    msg["To"] = absender
+    msg["Bcc"] = ", ".join(an)          # Empfänger sehen sich gegenseitig nicht
+    msg.set_content(md_zu_text(text))
+    msg.add_alternative(md_zu_html(text), subtype="html")
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(server, port, timeout=30) as smtp:
+                smtp.login(absender, passwort)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(server, port, timeout=30) as smtp:
+                smtp.starttls()
+                smtp.login(absender, passwort)
+                smtp.send_message(msg)
+    except Exception as e:
+        print(f"E-Mail fehlgeschlagen: {e}", file=sys.stderr)
+        zusammenfassung(f"**E-Mail fehlgeschlagen:** {md(str(e))}")
+        return False
+    print(f"E-Mail verschickt an {len(an)} Empfänger.")
+    return True
+
+
 def melden(angebote):
     """Neue günstige Angebote -> bericht/neue_angebote.md (daraus macht der Workflow ein Issue)."""
     gemeldet = []
@@ -954,7 +1025,8 @@ def melden(angebote):
         return
     grenze = ("unter dem neuesten bekannten Verkaufspreis" if VERGLEICH == "letzter_verkauf" and MELDEN_UNTER_PROZENT == 100
               else f"unter {MELDEN_UNTER_PROZENT} % des Vergleichswerts")
-    text = (f"{len(neu)} neue Angebote {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
+    anzahl = "1 neues Angebot" if len(neu) == 1 else f"{len(neu)} neue Angebote"
+    text = (f"{anzahl} {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
             f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n")
     pc_werte = pc_werte_laden()
     for a in neu:
@@ -970,11 +1042,12 @@ def melden(angebote):
                    f'[PriceCharting]({pc_url(a["nr"], a["name"])})\n')
     text += ("\nTitel wurden automatisch gefiltert – vor dem Kauf Bilder, Kartennummer, "
              "1st-Edition-Symbol und PSA-Zertifikat prüfen.\n")
-    besitzer = os.environ.get("GITHUB_REPOSITORY_OWNER")
-    if besitzer:   # Erwähnung -> GitHub schickt die Benachrichtigung auch ohne "Watch" per E-Mail
-        text += f"\n@{besitzer}\n"
     BERICHT.mkdir(exist_ok=True)
     ISSUE_DATEI.write_text(text, encoding="utf-8")
+    top = neu[0]
+    betreff = (f'Jungle 1st Ed.: {len(neu)} neue{"s" if len(neu) == 1 else ""} Angebot{"" if len(neu) == 1 else "e"} – '
+               f'{top["name"]} {top["grade"]} {geld(top["gesamt_usd"] or top["gesamt"])} ({top["prozent"]:.0f} %)')
+    mail_senden(betreff, text)
     DATEN.mkdir(exist_ok=True)
     GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
     print(f"{len(neu)} neue Angebote -> Issue.")
@@ -1054,7 +1127,14 @@ def main():
     ap.add_argument("--preise", action="store_true", help="PokeInvest-Preise abfragen")
     ap.add_argument("--angebote", action="store_true", help="eBay/Fanatics-Angebote suchen")
     ap.add_argument("--key-anfordern", metavar="EMAIL", help="Kostenlosen PokeInvest-Key holen")
+    ap.add_argument("--test-mail", action="store_true", help="Test-E-Mail an alle Empfänger schicken")
     args = ap.parse_args()
+
+    if args.test_mail:
+        ok = mail_senden("Jungle 1st Ed.: Test-E-Mail",
+                         "Test: Wenn diese E-Mail angekommen ist, funktionieren die Meldungen für neue Angebote.\n\n"
+                         f"Empfänger: {len((mail_einstellungen() or (0, 0, []))[2])} Adresse(n).\n")
+        sys.exit(0 if ok else 1)
 
     if args.key_anfordern:
         return key_anfordern(args.key_anfordern)
