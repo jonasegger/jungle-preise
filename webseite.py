@@ -92,6 +92,7 @@ def diagramm(verkaeufe, median_reihe, pc_reihe, tage=180, breite=720, hoehe=240)
         bo = v.get("Best_Offer") == "ja"
         tip = (f'{datum_de(d.isoformat())}: {geld(w)}'
                + (f' (Best Offer, gelistet {geld(v.get("Gelistet_USD"))})' if bo else "")
+               + (" (evtl. Best Offer – Angebotspreis)" if v.get("Best_Offer") == "möglich" else "")
                + f' – {v.get("Quelle", "")}')
         fuell = "var(--flaeche)" if bo else FARBE_VERKAUF
         teile.append(f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="4.5" fill="{fuell}" stroke="{FARBE_VERKAUF}" '
@@ -216,7 +217,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         tz = "".join(
             f'<tr><td>{datum_de(v["Verkaufsdatum"])}</td><td class="r">{geld(v["Preis_USD"])}</td>'
             f'<td class="r leise">{geld(v["Gelistet_USD"]) if v.get("Gelistet_USD") else ""}</td>'
-            f'<td>{"Best Offer" if v.get("Best_Offer") == "ja" else ""}</td><td>{E(v.get("Quelle", ""))}</td>'
+            f'<td>{"Best Offer" if v.get("Best_Offer") == "ja" else ("Best Offer möglich" if v.get("Best_Offer") == "möglich" else "")}</td><td>{E(v.get("Quelle", ""))}</td>'
             f'<td><a href="{E(v.get("Link", ""))}" target="_blank" rel="noopener">{E(v.get("Titel", "")[:70])}</a></td></tr>'
             for v in reversed(vk[-12:]))
         abschnitte.append(

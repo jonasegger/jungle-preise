@@ -68,6 +68,12 @@ FANATICS_CREDITS_RESERVE = 20   # so viele Credits bleiben sicherheitshalber üb
 FANATICS_SUCHEN = ("jungle 1st edition holo",)   # Suchbegriffe (je Begriff mind. 1 Abfrage)
 FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
+# eBay-Verkäufe (verkaufte Artikel) über OpenWeb Ninja – Gratis-Plan: 100 Anfragen/Monat, harte Grenze
+EBAY_VERKAUFT_AKTIV = True
+EBAY_VERKAUFT_SUCHEN = ("jungle 1st edition holo psa 9",)   # 1 Anfrage je Begriff und Seite
+EBAY_VERKAUFT_SEITEN = 1        # je 60 Verkäufe, neueste zuerst
+EBAY_VERKAUFT_MAX_MONAT = 90    # Sicherheitsgrenze (Gratis-Plan: 100)
+EBAY_VERKAUFT_MAX_TAG = 2       # höchstens so viele Läufe pro Tag (täglicher Lauf + 1x manuell)
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
 
@@ -119,6 +125,9 @@ REEF_CREDITS_DATEI = DATEN / "reef_credits.txt"   # mitgezählte ReefAPI-Credits
 FANATICS_AUS_DATEI = DATEN / "fanatics_aus.txt"     # existiert -> Fanatics bleibt abgeschaltet
 HINWEIS_DATEI = BERICHT / "hinweis.md"              # einmaliger Hinweis (Workflow macht ein Issue daraus)
 REEF_CREDITS_PRO_ABFRAGE = 2
+OWN_URL = "https://api.openwebninja.com/real-time-ebay-data/search"
+OWN_ZAEHLER = DATEN / "ebay_verkauft_anfragen.json"   # mitgezählte OpenWeb-Ninja-Anfragen
+EBAY_VERKAUFT_QUELLE = "eBay (sofort)"               # Quelle in verkaeufe_psa9.csv
 PC_BASIS = "https://www.pricecharting.com"
 PC_CSV = DATEN / "pricecharting.csv"
 PC_VERKAEUFE_CSV = DATEN / "verkaeufe_psa9.csv"
@@ -298,6 +307,13 @@ def preise_lauf(key):
             pricecharting_lauf(tag)
         except Exception as e:
             print(f"PriceCharting fehlgeschlagen: {e}", file=sys.stderr)
+    if EBAY_VERKAUFT_AKTIV:
+        print()
+        try:
+            ebay_verkauft_lauf(tag)
+        except Exception as e:
+            print(f"eBay-Verkäufe fehlgeschlagen: {e}", file=sys.stderr)
+            zusammenfassung(f"**eBay-Verkäufe fehlgeschlagen:** {md(str(e))}")
     preis_zusammenfassung(tag)
     return code
 
@@ -423,7 +439,10 @@ def pricecharting_lauf(tag):
     if not offen:
         print(f"PriceCharting: für {tag} schon gespeichert.")
         return
-    bekannte = {z["ID"] for z in pc_csv_lesen(PC_VERKAEUFE_CSV)}
+    alle_verkaeufe = pc_csv_lesen(PC_VERKAEUFE_CSV)
+    sofort = {z["ID"] for z in alle_verkaeufe if z["Quelle"] == EBAY_VERKAUFT_QUELLE}
+    bekannte = {z["ID"] for z in alle_verkaeufe} - sofort
+    ersetzen = {}
 
     s = requests.Session()
     s.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -450,17 +469,135 @@ def pricecharting_lauf(tag):
         for x in v:
             if x["id"] not in bekannte:
                 bekannte.add(x["id"])
-                neue_verkaeufe.append([x["datum"], nr, name, "PSA 9", f"{x['preis']:.2f}",
-                                       "" if x["gelistet"] is None else f"{x['gelistet']:.2f}",
-                                       "ja" if x["best_offer"] else "", x["quelle"], x["titel"],
-                                       x["link"], x["id"], tag])
+                zeile = [x["datum"], nr, name, "PSA 9", f"{x['preis']:.2f}",
+                         "" if x["gelistet"] is None else f"{x['gelistet']:.2f}",
+                         "ja" if x["best_offer"] else "", x["quelle"], x["titel"],
+                         x["link"], x["id"], tag]
+                if x["id"] in sofort:        # schon von der eBay-Verkaufssuche -> mit echtem Preis ersetzen
+                    ersetzen[x["id"]] = zeile
+                else:
+                    neue_verkaeufe.append(zeile)
         if i < len(offen) - 1:
             time.sleep(PC_PAUSE)
 
     pc_csv_anhaengen(PC_CSV, PC_SPALTEN, werte)
+    if ersetzen:
+        verkaeufe_ersetzen(ersetzen)
+        print(f"PriceCharting: {len(ersetzen)} eBay-Verkäufe mit echtem Preis aktualisiert.")
     neue_verkaeufe.sort(key=lambda z: z[0])
     pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neue_verkaeufe)
     print(f"\nPriceCharting gespeichert: {len(werte)} Karten, {len(neue_verkaeufe)} neue PSA-9-Verkäufe.")
+
+
+def verkaeufe_ersetzen(ersetzen):
+    """Zeilen in verkaeufe_psa9.csv (per ID) durch neue Werte ersetzen."""
+    zeilen = pc_csv_lesen(PC_VERKAEUFE_CSV)
+    with open(PC_VERKAEUFE_CSV, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(PC_VERKAUF_SPALTEN)
+        for z in zeilen:
+            w.writerow(ersetzen.get(z["ID"]) or [z.get(sp, "") for sp in PC_VERKAUF_SPALTEN])
+
+
+# ------------------------------------------------------------------ eBay-Verkäufe (OpenWeb Ninja)
+MONATE = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def own_key():
+    return os.environ.get("OPENWEBNINJA_API_KEY", "").strip() or None
+
+
+def own_zaehler():
+    try:
+        z = json.loads(OWN_ZAEHLER.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        z = {}
+    monat, tag = jetzt().strftime("%Y-%m"), heute()
+    if z.get("monat") != monat:
+        z = {"monat": monat, "anzahl": 0, "tag": tag, "laeufe_heute": 0, "gesamt": z.get("gesamt", 0)}
+    if z.get("tag") != tag:
+        z["tag"], z["laeufe_heute"] = tag, 0
+    return z
+
+
+def own_zaehler_speichern(z):
+    DATEN.mkdir(exist_ok=True)
+    OWN_ZAEHLER.write_text(json.dumps(z, indent=1) + "\n", encoding="utf-8")
+
+
+def verkauft_datum(caption):
+    """'Sold  Nov 30, 2026' -> '2026-11-30'"""
+    m = re.search(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})", caption or "")
+    if not m or m.group(1).lower() not in MONATE:
+        return None
+    return f"{m.group(3)}-{MONATE[m.group(1).lower()]:02d}-{int(m.group(2)):02d}"
+
+
+def ebay_verkauft_lauf(tag):
+    """Neue PSA-9-Verkäufe direkt von eBay (verkaufte Artikel, neueste zuerst) -> verkaeufe_psa9.csv.
+    Ohne eBay-Konto. Bei Best-Offer-Verkäufen ist nur der Angebotspreis bekannt (Obergrenze);
+    PriceCharting ersetzt ihn später durch den echten Preis."""
+    key = own_key()
+    if not key:
+        print("eBay-Verkäufe: Secret OPENWEBNINJA_API_KEY fehlt -> übersprungen.")
+        return
+    z = own_zaehler()
+    anfragen = len(EBAY_VERKAUFT_SUCHEN) * EBAY_VERKAUFT_SEITEN
+    if z["laeufe_heute"] >= EBAY_VERKAUFT_MAX_TAG:
+        print(f"eBay-Verkäufe: heute schon {z['laeufe_heute']}x abgefragt -> übersprungen.")
+        return
+    if z["anzahl"] + anfragen > EBAY_VERKAUFT_MAX_MONAT:
+        print(f"eBay-Verkäufe: Monatsgrenze erreicht ({z['anzahl']}/{EBAY_VERKAUFT_MAX_MONAT}) -> übersprungen.")
+        return
+
+    alle = pc_csv_lesen(PC_VERKAEUFE_CSV)
+    bekannte = {x["ID"] for x in alle}
+    neu, gesehen, passend = [], 0, 0
+    z["laeufe_heute"] += 1
+    for suche in EBAY_VERKAUFT_SUCHEN:
+        for seite in range(1, EBAY_VERKAUFT_SEITEN + 1):
+            z["anzahl"] += 1
+            z["gesamt"] = z.get("gesamt", 0) + 1
+            own_zaehler_speichern(z)          # vor der Anfrage zählen: auch Fehlversuche kosten
+            r = requests.get(OWN_URL, headers={"x-api-key": key}, timeout=60, params={
+                "query": suche, "show_only": "sold_items", "sort_by": "RECENTLY_SOLD",
+                "domain": "com", "page": seite})
+            if r.status_code != 200:
+                raise RuntimeError(f"OpenWeb Ninja HTTP {r.status_code}: {r.text[:200]}")
+            produkte = (r.json().get("data") or {}).get("products") or []
+            gesehen += len(produkte)
+            for p in produkte:
+                titel = p.get("title") or ""
+                datum = verkauft_datum(p.get("caption") or p.get("sold_date") or "")
+                preis = p.get("price")
+                if not datum or not isinstance(preis, (int, float)) or (p.get("currency") or "USD") != "USD":
+                    continue
+                karte = next(((nr, name) for nr, name, _ in KARTEN
+                              if titel_passt(titel, nr, name, "PSA", "9")), None)
+                if not karte:
+                    continue
+                passend += 1
+                item_id = str(p.get("item_id") or p.get("product_id") or "")
+                vid = f"ebay-{item_id}" if item_id else f"ebay-{datum}-{karte[0]}-{preis:.2f}"
+                if vid in bekannte:
+                    continue
+                bekannte.add(vid)
+                fmt = str(p.get("buying_format") or "").lower()
+                bo = "ja" if "accepted" in fmt else ("möglich" if "offer" in fmt else "")
+                neu.append([datum, karte[0], karte[1], "PSA 9", f"{preis:.2f}",
+                            f"{preis:.2f}" if bo else "", bo, EBAY_VERKAUFT_QUELLE, titel,
+                            p.get("url") or (f"https://www.ebay.com/itm/{item_id}" if item_id else ""),
+                            vid, tag])
+            if len(produkte) < 60:
+                break
+    neu.sort(key=lambda x: x[0])
+    pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neu)
+    print(f"eBay-Verkäufe: {gesehen} verkaufte Artikel gelesen, {passend} passende PSA-9-Karten, "
+          f"{len(neu)} neu. Anfragen diesen Monat: {z['anzahl']}/{EBAY_VERKAUFT_MAX_MONAT}.")
+    for x in neu:
+        hinweis = " (Best Offer möglich: Angebotspreis)" if x[6] == "möglich" else ""
+        print(f"  {x[0]}  #{x[1]:<2} {x[2]:<11} {geld(x[4])}{hinweis}")
 
 
 def pc_letzte_verkaeufe(nr, anzahl=3):
