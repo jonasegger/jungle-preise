@@ -10,7 +10,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | dieselben Angebote auf Fanatics Collect | alle 4 Stunden | [ReefAPI](https://reefapi.com) (1.000 Gratis-Credits, danach ca. 2–4 $/Monat) |
 
 **Ergebnisse**
-- **Neue Angebote bis 100 % des Medians** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
+- **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
 - **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.
 - **Alle Angebote als Webseite**: im Lauf unten bei *Artifacts* → `angebote` herunterladen → `angebote.html` öffnen.
 - **Preisverlauf**: [`daten/preise.csv`](daten/preise.csv) (wird täglich ergänzt, in Excel öffnen: Trennzeichen `;`).
@@ -56,7 +56,9 @@ Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf Git
 |---|---|
 | `ANGEBOT_GRADES` | Grades für die Angebotssuche, z. B. `[("PSA", "9"), ("PSA", "10")]` |
 | `ANGEBOT_OHNE` | Kartennummern ohne Angebotssuche (jetzt: 2, 14) |
-| `MELDEN_BIS_PROZENT` | E-Mail ab diesem Preis im Verhältnis zum Median (jetzt 100 %) |
+| `VERGLEICH` | Vergleichswert für Angebote: `letzter_verkauf` (neuester bekannter PSA-9-Verkauf, Standard), `median` oder `pricecharting` |
+| `MELDEN_UNTER_PROZENT` | E-Mail nur für Angebote unter diesem % des Vergleichswerts (100 = günstiger als der letzte Verkauf) |
+| `AUKTION_MELDEN_STUNDEN` | Auktionen nur melden, wenn sie in dieser Zeit enden (jetzt 24 Stunden) |
 | `EBAY_MARKT` / `EBAY_LIEFERLAND` | z. B. `"EBAY_DE"` bzw. `"DE"` für Lieferung nach Deutschland |
 | `FANATICS_ALLE_STUNDEN` | wie oft Fanatics abgefragt wird (jetzt alle 4 Stunden) |
 

@@ -46,8 +46,12 @@ PREIS_GRADES = [("PSA", "8"), ("PSA", "9"), ("PSA", "10")]
 # Angebotssuche (eBay + Fanatics):
 ANGEBOT_GRADES = [("PSA", "9")]
 ANGEBOT_OHNE = {2, 14}          # Kartennummern ohne Angebotssuche: 2 Electrode, 14 Victreebel
-MELDEN_BIS_PROZENT = 100        # Issue/E-Mail für neue Angebote bis zu diesem % des Medians
-ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Medians
+VERGLEICH = "letzter_verkauf"   # Vergleichswert für Angebote:
+                                #   "letzter_verkauf" = neuester bekannter Verkauf (PriceCharting/PokeInvest)
+                                #   "median" = PokeInvest-Median 90 Tage, "pricecharting" = PriceCharting-Wert
+MELDEN_UNTER_PROZENT = 100      # Issue/E-Mail nur für Angebote UNTER diesem % des Vergleichswerts
+ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Vergleichswerts
+AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb dieser Stunden enden
 
 EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
@@ -107,7 +111,10 @@ EBAY_DOMAIN = {"EBAY_US": "www.ebay.com", "EBAY_DE": "www.ebay.de", "EBAY_GB": "
                "EBAY_CA": "www.ebay.ca", "EBAY_AU": "www.ebay.com.au"}
 TITEL_AUSSCHLUSS = ["unlimited", "no symbol", "scratch", "error", "lot", "proxy", "custom",
                     "reprint", "japanese", "japan", "korean", "chinese", "fake", "replica",
-                    "shadowless", "sticker", "binder", "empty", "slab only", "case only"]
+                    "shadowless", "sticker", "binder", "empty", "slab only", "case only",
+                    "non-holo", "non holo", "nonholo", "spanish", "espanol", "español", "german",
+                    "deutsch", "french", "francais", "français", "italian", "italiano", "portuguese",
+                    "dutch", "polish"]
 ANDERE_GRADER = ["psa", "cgc", "bgs", "beckett", "sgc", "tag", "ace", "ags"]
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
@@ -600,11 +607,13 @@ def fanatics_suchen(key):
 
 def fanatics_auswerten(row, median):
     typ_roh = (row.get("type") or "").lower()
+    ende_dt = None
     if typ_roh in ("weekly", "premier"):
         preis = row.get("current_bid_usd") or row.get("starting_bid_usd") or row.get("price_usd")
         ende = row.get("ends_at") or ""
         try:
-            ende = dt.datetime.fromisoformat(str(ende).replace("Z", "+00:00")).astimezone(ZEITZONE).strftime("%d.%m. %H:%M")
+            ende_dt = dt.datetime.fromisoformat(str(ende).replace("Z", "+00:00")).astimezone(ZEITZONE)
+            ende = ende_dt.strftime("%d.%m. %H:%M")
         except ValueError:
             pass
         gebote = row.get("bid_count")
@@ -622,7 +631,8 @@ def fanatics_auswerten(row, median):
         hinweis.append(f'Cert {row["cert"]}')
     if row.get("ships_internationally") is False:
         hinweis.append("kein internationaler Versand")
-    return {"quelle": "Fanatics", "titel": row.get("title", ""), "preis": preis, "versand": None,
+    return {"quelle": "Fanatics", "auktion": typ_roh in ("weekly", "premier"), "ende_dt": ende_dt,
+            "titel": row.get("title", ""), "preis": preis, "versand": None,
             "versand_text": "Vault", "gesamt": preis, "waehrung": "USD", "gesamt_usd": preis,
             "prozent": prozent, "typ": typ, "verkaeufer": " · ".join(hinweis), "link": row.get("url", "")}
 
@@ -697,22 +707,79 @@ def angebot_auswerten(item, median):
     gesamt_usd = in_usd(gesamt, waehrung)
     prozent = gesamt_usd / median * 100 if (gesamt_usd is not None and median) else None
     opts = item.get("buyingOptions", [])
+    ende_dt = None
     if "FIXED_PRICE" in opts:
         typ = "Sofortkauf" + (" / Preisvorschlag" if "BEST_OFFER" in opts else "")
     else:
         ende = item.get("itemEndDate", "")
         try:
-            ende = dt.datetime.fromisoformat(ende.replace("Z", "+00:00")).astimezone(ZEITZONE).strftime("%d.%m. %H:%M")
+            ende_dt = dt.datetime.fromisoformat(ende.replace("Z", "+00:00")).astimezone(ZEITZONE)
+            ende = ende_dt.strftime("%d.%m. %H:%M")
         except ValueError:
             pass
         typ = f"Auktion (aktuelles Gebot), endet {ende}"
     s = item.get("seller") or {}
-    return {"quelle": "eBay", "titel": item.get("title", ""), "preis": preis, "versand": versand, "gesamt": gesamt,
+    return {"quelle": "eBay", "auktion": "FIXED_PRICE" not in opts, "ende_dt": ende_dt,
+            "titel": item.get("title", ""), "preis": preis, "versand": versand, "gesamt": gesamt,
             "waehrung": waehrung, "gesamt_usd": gesamt_usd, "prozent": prozent, "typ": typ,
             "verkaeufer": (f'{s["username"]} ({s.get("feedbackPercentage", "?")} %, '
                            f'{s.get("feedbackScore", "?")} Bewertungen)') if s.get("username") else "",
             "link": item.get("itemWebUrl", "")}
 
+
+
+# ------------------------------------------------------------------ Vergleichswert
+def letzte_verkaeufe_laden():
+    """Neuester bekannter Verkauf je (Nr, Grade): Preis, Datum, Quelle.
+    PriceCharting-Einzelverkäufe (PSA 9, echte Best-Offer-Preise) und PokeInvest 'newest_sale';
+    es zählt der jüngere. Mehrere Verkäufe am selben Tag -> mittlerer Preis."""
+    ref = {}
+    for z in csv_lesen():
+        if z["Letzter_Verkauf_USD"] and z["Letzter_Verkauf_Datum"]:
+            key, d = (int(z["Nr"]), z["Grade"]), z["Letzter_Verkauf_Datum"][:10]
+            if key not in ref or d >= ref[key][1]:
+                ref[key] = (float(z["Letzter_Verkauf_USD"]), d, "PokeInvest")
+    je_karte = {}
+    for z in pc_csv_lesen(PC_VERKAEUFE_CSV):
+        if z["Preis_USD"]:
+            je_karte.setdefault((int(z["Nr"]), z["Grade"]), []).append(z)
+    for key, v in je_karte.items():
+        tag = max(x["Verkaufsdatum"] for x in v)
+        preise = sorted(float(x["Preis_USD"]) for x in v if x["Verkaufsdatum"] == tag)
+        n = len(preise)
+        mitte = preise[n // 2] if n % 2 else (preise[n // 2 - 1] + preise[n // 2]) / 2
+        if key not in ref or tag >= ref[key][1]:
+            ref[key] = (mitte, tag, "PriceCharting" + (f", {n} Verkäufe" if n > 1 else ""))
+    return ref
+
+
+def vergleich_setzen(angebote, mediane):
+    letzte = letzte_verkaeufe_laden()
+    pc = pc_werte_laden()
+    for a in angebote:
+        key = (a["nr"], a["grade"])
+        wert, text = None, ""
+        if VERGLEICH == "letzter_verkauf" and key in letzte:
+            w, d, q = letzte[key]
+            wert, text = w, f"letzter Verkauf {datum_de(d)[:6]} {geld(w)} ({q})"
+        elif VERGLEICH == "pricecharting" and a["grade"] == "PSA 9" and a["nr"] in pc:
+            wert, text = pc[a["nr"]][0], f"PriceCharting {geld(pc[a['nr']][0])}"
+        if wert is None and a.get("median"):
+            wert, text = a["median"], f"Median {geld(a['median'])}"
+        a["vergleich"], a["vergleich_text"] = wert, text
+        a["prozent"] = (a["gesamt_usd"] / wert * 100) if (wert and a.get("gesamt_usd") is not None) else None
+
+
+def meldewuerdig(a):
+    if a["prozent"] is None or a["prozent"] >= MELDEN_UNTER_PROZENT or not a["link"]:
+        return False
+    if a.get("auktion"):
+        ende = a.get("ende_dt")
+        if not ende:
+            return False
+        rest = (ende - jetzt()).total_seconds() / 3600
+        return 0 < rest <= AUKTION_MELDEN_STUNDEN
+    return True
 
 
 # ------------------------------------------------------------------ 2. Angebote
@@ -762,6 +829,7 @@ def angebote_lauf():
     else:
         print(f"Fanatics Collect: nur alle {FANATICS_ALLE_STUNDEN} Stunden -> diesmal übersprungen.")
 
+    vergleich_setzen(angebote, mediane)
     angebote.sort(key=lambda a: (a["prozent"] is None, a["prozent"] or 0))
     for f in fehler:
         print(f"Fehler: {f}", file=sys.stderr)
@@ -783,13 +851,13 @@ def angebot_text(a):
 def angebot_zusammenfassung(angebote, fehler):
     zeit = jetzt().strftime("%d.%m.%Y %H:%M")
     zeigen = [a for a in angebote if a["prozent"] is not None and a["prozent"] <= ANZEIGEN_BIS_PROZENT]
-    text = f"## Angebote bis {ANZEIGEN_BIS_PROZENT} % des Medians ({zeit})\n\n"
+    text = f"## Angebote bis {ANZEIGEN_BIS_PROZENT} % des Vergleichswerts ({zeit})\n\n"
     if zeigen:
-        text += ("| % Median | Quelle | Karte | Grade | Preis | Median | Art |\n"
-                 "|---:|---|---|---|---|---:|---|\n")
+        text += ("| % | Quelle | Karte | Grade | Preis | Vergleichswert | Art |\n"
+                 "|---:|---|---|---|---|---|---|\n")
         for a in zeigen[:40]:
             text += (f'| **{a["prozent"]:.0f} %** | {a["quelle"]} | [#{a["nr"]} {md(a["name"])}]({a["link"]}) | '
-                     f'{a["grade"]} | {md(angebot_text(a))} | {geld(a["median"])} | {md(a["typ"])} |\n')
+                     f'{a["grade"]} | {md(angebot_text(a))} | {md(a["vergleich_text"])} | {md(a["typ"])} |\n')
     else:
         text += "_Keine passenden Angebote unter dieser Grenze._\n"
     text += f"\n{len(angebote)} passende Angebote insgesamt – alle im Download **angebote** (HTML).\n"
@@ -806,9 +874,11 @@ def melden(angebote):
     schon = set(gemeldet)
     neu = []
     for a in angebote:
-        if a["prozent"] is None or a["prozent"] > MELDEN_BIS_PROZENT or not a["link"]:
+        if not meldewuerdig(a):
             continue
-        kennung = f'{a["link"].split("?")[0]}|{round(a["gesamt_usd"] or a["gesamt"])}'
+        # Sofortkauf: erneut melden, wenn der Preis sinkt; Auktion: einmal (kurz vor Ende)
+        kennung = (f'{a["link"].split("?")[0]}|Auktion' if a.get("auktion")
+                   else f'{a["link"].split("?")[0]}|{round(a["gesamt_usd"] or a["gesamt"])}')
         if kennung not in schon:
             schon.add(kennung)
             gemeldet.append(kennung)
@@ -818,8 +888,10 @@ def melden(angebote):
     if not neu:
         print("Keine neuen Angebote zum Melden.")
         return
-    text = (f"{len(neu)} neue Angebote bis {MELDEN_BIS_PROZENT} % des PokeInvest-Medians "
-            f"({jetzt().strftime('%d.%m.%Y %H:%M')}):\n\n")
+    grenze = ("unter dem neuesten bekannten Verkaufspreis" if VERGLEICH == "letzter_verkauf" and MELDEN_UNTER_PROZENT == 100
+              else f"unter {MELDEN_UNTER_PROZENT} % des Vergleichswerts")
+    text = (f"{len(neu)} neue Angebote {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
+            f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n")
     pc_werte = pc_werte_laden()
     for a in neu:
         grader, grade = a["grade"].split(" ", 1)
@@ -827,7 +899,7 @@ def melden(angebote):
         pc_txt = f" · PriceCharting {geld(pc_wert)}" if pc_wert else ""
         letzte = ", ".join(verkauf_kurz(v) for v in pc_letzte_verkaeufe(a["nr"], 3)) if a["grade"] == "PSA 9" else ""
         text += (f'- **{a["prozent"]:.0f} %** · {a["quelle"]} · **#{a["nr"]} {a["name"]} {a["grade"]}** · '
-                 f'{angebot_text(a)} · Median {geld(a["median"])}{pc_txt} · {a["typ"]}\n'
+                 f'{angebot_text(a)} · Vergleich: {a["vergleich_text"]} · Median {geld(a["median"])}{pc_txt} · {a["typ"]}\n'
                  f'  [{md(a["titel"])}]({a["link"]})\n'
                  + (f'  Letzte PSA-9-Verkäufe: {md(letzte)}\n' if letzte else "")
                  + f'  Prüfen: [eBay verkauft]({ebay_link(a["name"], grader, grade, True)}) · '
@@ -855,7 +927,7 @@ def html_bericht(angebote, mediane, mit_api):
         versand = a.get("versand_text") or (
             "?" if a["versand"] is None else ("frei" if a["versand"] == 0 else f'{a["versand"]:,.2f}'))
         prozent = "—" if a["prozent"] is None else f'{a["prozent"]:.0f} %'
-        median = "—" if a["median"] is None else f'${a["median"]:,.2f}'
+        median = e(a.get("vergleich_text") or "—")
         zeilen.append(
             f'<tr class="{farbe(a["prozent"])}"><td class="r">{prozent}</td><td>{e(a["quelle"])}</td>'
             f'<td>#{a["nr"]} {e(a["name"])}</td><td>{e(a["grade"])}</td>'
@@ -881,13 +953,13 @@ def html_bericht(angebote, mediane, mit_api):
     tabelle = ""
     if mit_api:
         tabelle = (f"<h2>Aktuelle Angebote ({len(angebote)})</h2>"
-                   "<p class='s'>Sortiert nach Preis inkl. Versand im Verhältnis zum Median. "
+                   "<p class='s'>Sortiert nach Preis inkl. Versand im Verhältnis zum Vergleichswert (neuester bekannter Verkauf). "
                    "Grün = ≤ 90 %, gelb = ≤ 100 %. Bei Auktionen ist es das aktuelle Gebot. "
                    "Fanatics: Karten liegen im Vault, bei Auslieferung kommt eine Versandgebühr dazu; "
                    "auf Auktionen kommt ein Käufer-Aufgeld. "
                    "Titel wurden automatisch gefiltert – vor dem Kauf Bilder, Zertifikat und Karte prüfen.</p>"
-                   "<table><tr><th>% Median</th><th>Quelle</th><th>Karte</th><th>Grade</th><th>Preis</th>"
-                   "<th>Versand</th><th>Gesamt</th><th>Median</th><th>Art</th><th>Angebot</th></tr>"
+                   "<table><tr><th>%</th><th>Quelle</th><th>Karte</th><th>Grade</th><th>Preis</th>"
+                   "<th>Versand</th><th>Gesamt</th><th>Vergleichswert</th><th>Art</th><th>Angebot</th></tr>"
                    + "".join(zeilen) + "</table>")
 
     seite = f"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
