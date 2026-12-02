@@ -56,7 +56,9 @@ AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb diese
 EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
 PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricecharting.com (Webseite)
-FANATICS_AKTIV = True
+FANATICS_AKTIV = False          # ausgeschaltet (ReefAPI kostet nach dem Startguthaben); True = wieder an
+FANATICS_GRATIS_CREDITS = 1000  # ReefAPI-Startguthaben; Fanatics schaltet sich ab, bevor es verbraucht ist
+FANATICS_CREDITS_RESERVE = 20   # so viele Credits bleiben sicherheitshalber übrig
 FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
 FANATICS_ALLE_STUNDEN = 4       # Fanatics nur alle 4 Stunden abfragen (spart ReefAPI-Credits)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
@@ -95,6 +97,10 @@ GEMELDET_DATEI = DATEN / "gemeldet.txt"
 BERICHT = ORDNER / "bericht"
 EBAY_HTML = BERICHT / "angebote.html"
 ISSUE_DATEI = BERICHT / "neue_angebote.md"
+REEF_CREDITS_DATEI = DATEN / "reef_credits.txt"   # mitgezählte ReefAPI-Credits
+FANATICS_AUS_DATEI = DATEN / "fanatics_aus.txt"     # existiert -> Fanatics bleibt abgeschaltet
+HINWEIS_DATEI = BERICHT / "hinweis.md"              # einmaliger Hinweis (Workflow macht ein Issue daraus)
+REEF_CREDITS_PRO_ABFRAGE = 2
 PC_BASIS = "https://www.pricecharting.com"
 PC_CSV = DATEN / "pricecharting.csv"
 PC_VERKAEUFE_CSV = DATEN / "verkaeufe_psa9.csv"
@@ -574,13 +580,51 @@ def titel_passt(titel, nr, name, grader, grade):
 
 
 # ------------------------------------------------------------------ Fanatics Collect (über ReefAPI)
+def reef_credits_gelesen():
+    try:
+        return int(REEF_CREDITS_DATEI.read_text(encoding="utf-8").strip() or 0)
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def reef_credits_speichern(wert):
+    DATEN.mkdir(exist_ok=True)
+    REEF_CREDITS_DATEI.write_text(f"{wert}\n", encoding="utf-8")
+
+
+def fanatics_abschalten(grund):
+    """Schaltet Fanatics dauerhaft ab (Datei im Repo) und erzeugt einmalig einen Hinweis."""
+    if FANATICS_AUS_DATEI.exists():
+        return
+    DATEN.mkdir(exist_ok=True)
+    FANATICS_AUS_DATEI.write_text(f"{jetzt():%Y-%m-%d %H:%M} {grund}\n", encoding="utf-8")
+    BERICHT.mkdir(exist_ok=True)
+    HINWEIS_DATEI.write_text(
+        f"Die Fanatics-Collect-Suche wurde automatisch **abgeschaltet**, damit keine Kosten entstehen.\n\n"
+        f"Grund: {grund}\n\n"
+        f"eBay und die Preisabfragen laufen normal weiter.\n\n"
+        f"Wieder einschalten (z. B. nach dem Kauf von ReefAPI-Credits): die Datei "
+        f"`daten/{FANATICS_AUS_DATEI.name}` im Repo löschen und `daten/{REEF_CREDITS_DATEI.name}` "
+        f"auf 0 setzen bzw. `FANATICS_GRATIS_CREDITS` anpassen.\n", encoding="utf-8")
+    print(f"Fanatics Collect abgeschaltet: {grund}")
+
+
+class GratisCreditsAufgebraucht(Exception):
+    pass
+
+
 def fanatics_suchen(key):
-    """Holt alle aktiven Jungle-1st-Edition-Angebote (PSA etc.) in wenigen Abfragen."""
+    """Holt alle aktiven Jungle-1st-Edition-Angebote (PSA etc.) in wenigen Abfragen.
+    Zählt jede erfolgreiche Abfrage mit und hört rechtzeitig vor Ende der Gratis-Credits auf."""
     grader = sorted({g for g, _ in ANGEBOT_GRADES})
     grades = [float(x) for _, x in ANGEBOT_GRADES]
     zeilen, gesehen = [], set()
     for gr, suchtext in [(g, q) for g in grader for q in ("jungle 1st", "jungle first edition")]:
         for seite in range(1, FANATICS_MAX_SEITEN + 1):
+            verbraucht = reef_credits_gelesen()
+            if verbraucht + REEF_CREDITS_PRO_ABFRAGE > FANATICS_GRATIS_CREDITS - FANATICS_CREDITS_RESERVE:
+                raise GratisCreditsAufgebraucht(
+                    f"{verbraucht} von {FANATICS_GRATIS_CREDITS} Gratis-Credits verbraucht")
             body = {"query": suchtext, "category": "pokemon_english", "status": "live",
                     "grader": gr, "grade_min": min(grades), "grade_max": max(grades),
                     "sort": "price_asc", "limit": 50, "page": seite}
@@ -589,11 +633,12 @@ def fanatics_suchen(key):
             if r.status_code in (401, 403):
                 raise RuntimeError(f"ReefAPI-Key ungültig ({r.status_code})")
             if r.status_code == 402:
-                raise RuntimeError("ReefAPI-Guthaben aufgebraucht")
+                raise GratisCreditsAufgebraucht("ReefAPI meldet: Guthaben aufgebraucht (HTTP 402)")
             r.raise_for_status()
             daten = r.json()
             if not daten.get("ok", True):
                 raise RuntimeError(str(daten)[:200])
+            reef_credits_speichern(reef_credits_gelesen() + REEF_CREDITS_PRO_ABFRAGE)
             rows = (daten.get("data") or {}).get("rows") or []
             for row in rows:
                 rid = row.get("listing_id") or row.get("url") or row.get("title")
@@ -646,9 +691,15 @@ def fanatics_angebote(mediane):
         if FANATICS_AKTIV:
             print("\nFanatics Collect: kein ReefAPI-Key (Secret REEF_API_KEY) -> übersprungen.")
         return [], []
-    print("\nFanatics-Collect-Suche ...")
+    if FANATICS_AUS_DATEI.exists():
+        print(f"\nFanatics Collect: abgeschaltet (Gratis-Credits aufgebraucht, siehe daten/{FANATICS_AUS_DATEI.name}).")
+        return [], []
+    print(f"\nFanatics-Collect-Suche ... ({reef_credits_gelesen()} von {FANATICS_GRATIS_CREDITS} Gratis-Credits verbraucht)")
     try:
         rows = fanatics_suchen(key)
+    except GratisCreditsAufgebraucht as e:
+        fanatics_abschalten(str(e))
+        return [], []
     except Exception as e:
         return [], [f"Fanatics Collect: {e}"]
     angebote = []
@@ -825,7 +876,9 @@ def angebote_lauf():
     else:
         print("eBay: keine Secrets EBAY_CLIENT_ID / EBAY_CLIENT_SECRET -> übersprungen.")
 
-    if fanatics_jetzt():
+    if not FANATICS_AKTIV:
+        pass
+    elif fanatics_jetzt():
         f_angebote, f_fehler = fanatics_angebote(mediane)
         angebote += f_angebote
         fehler += f_fehler

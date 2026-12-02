@@ -7,7 +7,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | PSA 8 / 9 / 10 Mediane aller 16 Holos | täglich 07:17 Uhr | [PokeInvest](https://www.pokeinvest.io) (kostenlos) |
 | PSA-9-Wert + einzelne PSA-9-Verkäufe (inkl. echter Best-Offer-Preise) | täglich 07:17 Uhr | [PriceCharting](https://www.pricecharting.com) (Webseite, kostenlos) |
 | Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
-| dieselben Angebote auf Fanatics Collect | alle 4 Stunden | [ReefAPI](https://reefapi.com) (1.000 Gratis-Credits, danach ca. 2–4 $/Monat) |
+| Fanatics Collect | **ausgeschaltet** | ReefAPI wäre nach dem Startguthaben kostenpflichtig; einschalten mit `FANATICS_AKTIV = True` (schaltet sich vor Ende der Gratis-Credits selbst ab) |
 
 **Ergebnisse**
 - **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
