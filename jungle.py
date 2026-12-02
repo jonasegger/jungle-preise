@@ -969,10 +969,44 @@ def md_zu_html(text):
             + "".join(zeilen) + "</div>")
 
 
+def mail_empfaenger():
+    return [x for x in re.split(r"[,;\s]+", os.environ.get("MAIL_AN", "")) if "@" in x]
+
+
+def mailgun_senden(betreff, text):
+    """Versand über die Mailgun-API (wie im Projekt jan-pdf-scraper).
+    Secrets: MAILGUN_DOMAIN, MAILGUN_API_KEY, MAIL_AN; optional MAILGUN_REGION=eu."""
+    domain = os.environ.get("MAILGUN_DOMAIN", "").strip()
+    key = os.environ.get("MAILGUN_API_KEY", "").strip()
+    an = mail_empfaenger()
+    host = "api.eu.mailgun.net" if os.environ.get("MAILGUN_REGION", "").strip().lower() == "eu" else "api.mailgun.net"
+    ok = 0
+    for empfaenger in an:          # je Empfänger eine eigene E-Mail -> Adressen bleiben privat
+        try:
+            r = requests.post(f"https://{host}/v3/{domain}/messages", auth=("api", key), timeout=30,
+                              data={"from": f"Jungle Preise <mailgun@{domain}>", "to": empfaenger,
+                                    "subject": betreff, "text": md_zu_text(text), "html": md_zu_html(text)})
+            if r.status_code == 200:
+                ok += 1
+            else:
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+        except Exception as e:
+            print(f"E-Mail an {empfaenger} fehlgeschlagen: {e}", file=sys.stderr)
+            zusammenfassung(f"**E-Mail an {md(empfaenger)} fehlgeschlagen:** {md(str(e))}")
+    print(f"E-Mail (Mailgun) verschickt an {ok} von {len(an)} Empfängern.")
+    return ok > 0
+
+
 def mail_senden(betreff, text):
+    if not mail_empfaenger():
+        print("E-Mail: Secret MAIL_AN (Empfänger) fehlt -> nicht verschickt.")
+        return False
+    if os.environ.get("MAILGUN_DOMAIN", "").strip() and os.environ.get("MAILGUN_API_KEY", "").strip():
+        return mailgun_senden(betreff, text)
     cfg = mail_einstellungen()
     if not cfg:
-        print("E-Mail: Secrets MAIL_ABSENDER / MAIL_PASSWORT / MAIL_AN fehlen -> nicht verschickt.")
+        print("E-Mail: weder Mailgun (MAILGUN_DOMAIN/MAILGUN_API_KEY) noch SMTP "
+              "(MAIL_ABSENDER/MAIL_PASSWORT) eingerichtet -> nicht verschickt.")
         return False
     absender, passwort, an, server, port = cfg
     msg = EmailMessage()
@@ -1133,7 +1167,7 @@ def main():
     if args.test_mail:
         ok = mail_senden("Jungle 1st Ed.: Test-E-Mail",
                          "Test: Wenn diese E-Mail angekommen ist, funktionieren die Meldungen für neue Angebote.\n\n"
-                         f"Empfänger: {len((mail_einstellungen() or (0, 0, []))[2])} Adresse(n).\n")
+                         f"Empfänger: {len(mail_empfaenger())} Adresse(n).\n")
         sys.exit(0 if ok else 1)
 
     if args.key_anfordern:

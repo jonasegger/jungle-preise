@@ -41,8 +41,18 @@ Auf [reefapi.com](https://reefapi.com) registrieren → Key als Secret `REEF_API
 Ohne diesen Key wird Fanatics einfach übersprungen.
 
 ### 4. E-Mail-Versand (an beliebig viele Adressen)
-Die Meldungen werden von einem E-Mail-Konto aus verschickt – am einfachsten ein Gmail-Konto
-(gern ein eigenes nur dafür):
+
+**Variante A – Mailgun (wie im Projekt `jan-pdf-scraper`):** drei Secrets anlegen
+- `MAILGUN_DOMAIN` = deine Mailgun-Domain (z. B. `sandboxXXXX.mailgun.org`)
+- `MAILGUN_API_KEY` = dein Mailgun-API-Key
+- `MAIL_AN` = alle Empfänger, mit Komma getrennt, z. B. `ich@example.com, bruder@example.com`
+- nur bei EU-Konto zusätzlich `MAILGUN_REGION` = `eu`
+
+Bei einer **Sandbox-Domain** liefert Mailgun nur an bestätigte Empfänger: neue Adressen (z. B. deines Bruders)
+in Mailgun unter *Sending → Domains → Sandbox → Authorized Recipients* eintragen; der Empfänger muss die
+Bestätigungs-Mail einmal anklicken.
+
+**Variante B – Gmail/SMTP:**
 1. Im Google-Konto die **Bestätigung in zwei Schritten** einschalten.
 2. Unter **myaccount.google.com/apppasswords** ein **App-Passwort** erstellen (16 Zeichen).
 3. Drei Secrets anlegen:
