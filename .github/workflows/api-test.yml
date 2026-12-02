@@ -1,0 +1,25 @@
+name: API-Test (Fehlersuche)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: PokeInvest-Endpunkte testen
+        env:
+          KEY: ${{ secrets.POKEINVEST_API_KEY }}
+        run: |
+          probe () {
+            echo "=== $1"
+            curl -s -o /tmp/out -w "HTTP %{http_code}\n" -H "X-API-Key: $KEY" "$1"
+            head -c 1500 /tmp/out; echo; echo
+          }
+          probe "https://www.pokeinvest.io/api/search?q=clefable+jungle+1st+edition"
+          probe "https://www.pokeinvest.io/api/prices/pi_35630"
+          probe "https://www.pokeinvest.io/api/prices/35630"
+          probe "https://www.pokeinvest.io/api/prices/pi_16322"
