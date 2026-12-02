@@ -831,6 +831,11 @@ def angebote_lauf():
 
     vergleich_setzen(angebote, mediane)
     angebote.sort(key=lambda a: (a["prozent"] is None, a["prozent"] or 0))
+    for a in angebote:
+        if a["quelle"] == "Fanatics":
+            p = "  —  " if a["prozent"] is None else f'{a["prozent"]:4.0f} %'
+            print(f'  Fanatics {p}  #{a["nr"]:<2} {a["name"]:<11} {a["gesamt"]:>10,.2f} $  '
+                  f'{a["typ"][:40]:<40} vs {a["vergleich_text"]} | {a["titel"][:70]}')
     for f in fehler:
         print(f"Fehler: {f}", file=sys.stderr)
     print(f"{len(angebote)} passende Angebote gefunden.")
