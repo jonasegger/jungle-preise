@@ -74,13 +74,16 @@ Anderer Anbieter statt Gmail: zusätzlich `MAIL_SERVER` (z. B. `mail.gmx.net`) u
 
 ## Anpassen
 
-Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf GitHub mit dem Stift-Symbol bearbeiten):
+Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf GitHub mit dem Stift-Symbol bearbeiten).
+`VERGLEICH`, `VERGLEICH_ANZAHL` und `VERGLEICH_MITTEL` gehen auch ohne Code: **Settings → Secrets and variables → Actions → Reiter *Variables* → New repository variable**.
 
 | Einstellung | Bedeutung |
 |---|---|
 | `ANGEBOT_GRADES` | Grades für die Angebotssuche, z. B. `[("PSA", "9"), ("PSA", "10")]` |
 | `ANGEBOT_OHNE` | Kartennummern ohne Angebotssuche (jetzt: 2, 14) |
-| `VERGLEICH` | Vergleichswert für Angebote: `letzter_verkauf` (neuester bekannter PSA-9-Verkauf, Standard), `median` oder `pricecharting` |
+| `VERGLEICH` | Vergleichswert: `letzte_verkaeufe` (Mittel der letzten X Verkäufe, Standard), `letzter_verkauf`, `median` (PokeInvest) oder `pricecharting` |
+| `VERGLEICH_ANZAHL` | X = wie viele der neuesten PSA-9-Verkäufe (Standard 3) |
+| `VERGLEICH_MITTEL` | `durchschnitt` (Standard) oder `median` (robuster gegen Ausreißer) |
 | `MELDEN_UNTER_PROZENT` | E-Mail nur für Angebote unter diesem % des Vergleichswerts (100 = günstiger als der letzte Verkauf) |
 | `AUKTION_MELDEN_STUNDEN` | Auktionen nur melden, wenn sie in dieser Zeit enden (jetzt 24 Stunden) |
 | `EBAY_MARKT` / `EBAY_LIEFERLAND` | z. B. `"EBAY_DE"` bzw. `"DE"` für Lieferung nach Deutschland |

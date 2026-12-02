@@ -184,7 +184,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
     sofort = [a for a in mit_wert if not a.get("auktion") and a["prozent"] <= 130]
     auktionen = sorted([a for a in mit_wert if a.get("auktion")],
                        key=lambda a: ende_wert(a) or dt.datetime.max.replace(tzinfo=dt.timezone.utc))
-    kopf = ("<table><thead><tr><th class='r'>%</th><th>Quelle</th><th>Karte</th><th class='r'>{preis}</th>"
+    kopf = ("<table><thead><tr><th class='r'>% vom Vergleich</th><th>Quelle</th><th>Karte</th><th class='r'>{preis}</th>"
             "<th>Vergleich</th><th{r}>{art}</th><th>Angebot</th></tr></thead><tbody>")
     angebote_html = (
         "<h3>Sofortkauf / Buy Now (bis 130 %)</h3>"

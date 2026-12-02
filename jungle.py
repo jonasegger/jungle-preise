@@ -49,9 +49,14 @@ PREIS_GRADES = [("PSA", "8"), ("PSA", "9"), ("PSA", "10")]
 # Angebotssuche (eBay + Fanatics):
 ANGEBOT_GRADES = [("PSA", "9")]
 ANGEBOT_OHNE = {2, 14}          # Kartennummern ohne Angebotssuche: 2 Electrode, 14 Victreebel
-VERGLEICH = "letzter_verkauf"   # Vergleichswert für Angebote:
-                                #   "letzter_verkauf" = neuester bekannter Verkauf (PriceCharting/PokeInvest)
+VERGLEICH = "letzte_verkaeufe"  # Vergleichswert für Angebote:
+                                #   "letzte_verkaeufe" = Mittel der letzten VERGLEICH_ANZAHL PSA-9-Verkäufe
+                                #   "letzter_verkauf"  = nur der neueste bekannte Verkauf
                                 #   "median" = PokeInvest-Median 90 Tage, "pricecharting" = PriceCharting-Wert
+VERGLEICH_ANZAHL = 3            # bei "letzte_verkaeufe": so viele der neuesten Verkäufe
+VERGLEICH_MITTEL = "durchschnitt"   # "durchschnitt" oder "median"
+# Alle drei lassen sich ohne Code-Änderung überschreiben: GitHub -> Settings -> Secrets and variables
+# -> Actions -> Reiter "Variables": VERGLEICH, VERGLEICH_ANZAHL, VERGLEICH_MITTEL
 MELDEN_UNTER_PROZENT = 100      # Issue/E-Mail nur für Angebote UNTER diesem % des Vergleichswerts
 ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Vergleichswerts
 AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb dieser Stunden enden
@@ -67,6 +72,14 @@ FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für d
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
+
+# Überschreibungen aus GitHub-Variablen (leer = Wert von oben)
+VERGLEICH = os.environ.get("VERGLEICH", "").strip() or VERGLEICH
+try:
+    VERGLEICH_ANZAHL = max(1, int(os.environ.get("VERGLEICH_ANZAHL", "").strip() or VERGLEICH_ANZAHL))
+except ValueError:
+    pass
+VERGLEICH_MITTEL = (os.environ.get("VERGLEICH_MITTEL", "").strip().lower() or VERGLEICH_MITTEL)
 
 KARTEN = [  # Nr, Name, PokeInvest-Seite (für Links)
     (1,  "Clefable",   "jungle/clefable-1st-edition-1"),
@@ -817,13 +830,49 @@ def letzte_verkaeufe_laden():
     return ref
 
 
+def mittel(werte):
+    werte = sorted(werte)
+    if VERGLEICH_MITTEL == "median":
+        n = len(werte)
+        return werte[n // 2] if n % 2 else (werte[n // 2 - 1] + werte[n // 2]) / 2
+    return sum(werte) / len(werte)
+
+
+def letzte_x_laden():
+    """Mittel der letzten VERGLEICH_ANZAHL Einzelverkäufe je (Nr, Grade) aus daten/verkaeufe_psa9.csv."""
+    je = {}
+    for z in pc_csv_lesen(PC_VERKAEUFE_CSV):
+        if z["Preis_USD"]:
+            je.setdefault((int(z["Nr"]), z["Grade"]), []).append(z)
+    ref = {}
+    for key, v in je.items():
+        v.sort(key=lambda z: z["Verkaufsdatum"])
+        auswahl = v[-VERGLEICH_ANZAHL:]
+        ref[key] = (mittel(float(z["Preis_USD"]) for z in auswahl), auswahl[0]["Verkaufsdatum"],
+                    auswahl[-1]["Verkaufsdatum"], len(auswahl))
+    return ref
+
+
+def vergleich_beschreibung():
+    art = "Median" if VERGLEICH_MITTEL == "median" else "Durchschnitt"
+    return {"letzte_verkaeufe": f"{art} der letzten {VERGLEICH_ANZAHL} PSA-9-Verkäufe",
+            "letzter_verkauf": "neuester bekannter PSA-9-Verkauf",
+            "median": "PokeInvest-Median (90 Tage)", "pricecharting": "PriceCharting-Wert"}.get(VERGLEICH, VERGLEICH)
+
+
 def vergleich_setzen(angebote, mediane):
     letzte = letzte_verkaeufe_laden()
+    letzte_x = letzte_x_laden() if VERGLEICH == "letzte_verkaeufe" else {}
     pc = pc_werte_laden()
     for a in angebote:
         key = (a["nr"], a["grade"])
         wert, text = None, ""
-        if VERGLEICH == "letzter_verkauf" and key in letzte:
+        if VERGLEICH == "letzte_verkaeufe" and key in letzte_x:
+            w, von, bis, n = letzte_x[key]
+            art = "Median" if VERGLEICH_MITTEL == "median" else "Ø"
+            zeitraum = datum_de(bis)[:6] if von == bis else f"{datum_de(von)[:6]}–{datum_de(bis)[:6]}"
+            wert, text = w, f"{art} letzte {n} Verkäufe {geld(w)} ({zeitraum})"
+        elif VERGLEICH in ("letzter_verkauf", "letzte_verkaeufe") and key in letzte:
             w, d, q = letzte[key]
             wert, text = w, f"letzter Verkauf {datum_de(d)[:6]} {geld(w)} ({q})"
         elif VERGLEICH == "pricecharting" and a["grade"] == "PSA 9" and a["nr"] in pc:
@@ -954,8 +1003,7 @@ def fanatics_laden():
 def webseite_erzeugen(angebote, fanatics_stand):
     import webseite
     karten = [(nr, name, f"{BASIS}/card/{kid}", pc_url(nr, name)) for nr, name, kid in KARTEN]
-    vgl = {"letzter_verkauf": "neuester bekannter PSA-9-Verkauf", "median": "PokeInvest-Median",
-           "pricecharting": "PriceCharting-Wert"}.get(VERGLEICH, VERGLEICH)
+    vgl = vergleich_beschreibung()
     webseite.bauen(SITE, karten=karten, angebots_nrn={k[0] for k in angebots_karten()},
                    preise=csv_lesen(), pc_werte=pc_csv_lesen(PC_CSV), verkaeufe=pc_csv_lesen(PC_VERKAEUFE_CSV),
                    angebote=angebote, verlauf=pc_csv_lesen(VERLAUF_CSV),
@@ -1113,8 +1161,8 @@ def melden(angebote):
     if not neu:
         print("Keine neuen Angebote zum Melden.")
         return
-    grenze = ("unter dem neuesten bekannten Verkaufspreis" if VERGLEICH == "letzter_verkauf" and MELDEN_UNTER_PROZENT == 100
-              else f"unter {MELDEN_UNTER_PROZENT} % des Vergleichswerts")
+    grenze = (f"unter dem Vergleichswert ({vergleich_beschreibung()})" if MELDEN_UNTER_PROZENT == 100
+              else f"unter {MELDEN_UNTER_PROZENT} % des Vergleichswerts ({vergleich_beschreibung()})")
     anzahl = "1 neues Angebot" if len(neu) == 1 else f"{len(neu)} neue Angebote"
     text = (f"{anzahl} {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
             f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n")
