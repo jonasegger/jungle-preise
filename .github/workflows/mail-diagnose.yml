@@ -1,0 +1,47 @@
+name: Mail-Diagnose (Mailgun)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Mailgun-Ereignisse der letzten E-Mails
+        env:
+          MAILGUN_DOMAIN: ${{ secrets.MAILGUN_DOMAIN }}
+          MAILGUN_API_KEY: ${{ secrets.MAILGUN_API_KEY }}
+          MAILGUN_REGION: ${{ secrets.MAILGUN_REGION }}
+        shell: python
+        run: |
+          import os, re, datetime, requests
+          d = os.environ["MAILGUN_DOMAIN"].strip(); k = os.environ["MAILGUN_API_KEY"].strip()
+          host = "api.eu.mailgun.net" if os.environ.get("MAILGUN_REGION", "").strip().lower() == "eu" else "api.mailgun.net"
+          def maske(a):
+              n, _, dom = (a or "").partition("@"); return (n[:2] + "***@" + dom) if dom else "?"
+          print("Domain-Typ:", "Sandbox" if d.startswith("sandbox") else "eigene Domain", "| Host:", host)
+          r = requests.get(f"https://{host}/v3/{d}/events", auth=("api", k), params={"limit": 15}, timeout=30)
+          print("HTTP", r.status_code)
+          for e in r.json().get("items", []):
+              zeit = datetime.datetime.utcfromtimestamp(e.get("timestamp", 0)).strftime("%Y-%m-%d %H:%M")
+              ds = e.get("delivery-status") or {}
+              grund = e.get("reason") or ""
+              text = ds.get("message") or ds.get("description") or ""
+              betreff = ((e.get("message") or {}).get("headers") or {}).get("subject", "")
+              print(f"{zeit} | {e.get('event'):<12} | {e.get('severity', ''):<9} | an {maske(e.get('recipient'))} | "
+                    f"{betreff[:40]} | Code {ds.get('code', '')} {grund} {text[:250]}")
+          # Freigeschaltete Empfänger (nur Sandbox)
+          if d.startswith("sandbox"):
+              a = requests.get(f"https://{host}/v5/sandbox/auth_recipients", auth=("api", k), timeout=30)
+              if a.status_code == 200:
+                  for x in a.json().get("recipients", []):
+                      print("Freigeschaltet:", maske(x.get("email")), "| bestätigt:", x.get("activated"))
+              else:
+                  print("auth_recipients HTTP", a.status_code)
