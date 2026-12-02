@@ -14,44 +14,34 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
-      - name: PSA-9-Daten von PokemonPriceTracker abfragen
+      - name: PSA 9 getrennt nach Druckvariante (salesByPrinting)
         env:
           PPT_API_KEY: ${{ secrets.PPT_API_KEY }}
         shell: python
         run: |
           import json, os, requests
-          key = os.environ.get("PPT_API_KEY", "").strip()
-          if not key:
-              raise SystemExit("Secret PPT_API_KEY fehlt.")
           s = requests.Session()
-          s.headers["Authorization"] = f"Bearer {key}"
-          for suche in ["Pinsir Jungle", "Flareon Jungle", "Snorlax Jungle"]:
-              print(f"\n================ {suche}")
-              r = s.get("https://www.pokemonpricetracker.com/api/v2/cards",
-                        params={"search": suche, "includeEbay": "true", "limit": 3}, timeout=60)
-              print("HTTP", r.status_code)
-              try:
-                  daten = r.json()
-              except ValueError:
-                  print(r.text[:800]); continue
-              karten = daten.get("data") if isinstance(daten, dict) else daten
-              if not isinstance(karten, list):
-                  print(json.dumps(daten)[:1500]); continue
-              for k in karten:
-                  print(f"\n--- {k.get('name')} | Set: {k.get('setName') or k.get('set')} | "
-                        f"Nr: {k.get('cardNumber') or k.get('number')} | id: {k.get('id')} | "
-                        f"tcgPlayerId: {k.get('tcgPlayerId')}")
-                  print("Felder:", sorted(k.keys()))
-                  eb = k.get("ebay")
-                  if not eb:
-                      print("Keine eBay-Daten:", json.dumps(k.get("ebay"))[:300]); continue
-                  print("eBay-Zeitraum:", eb.get("dateRangeStart"), "->", eb.get("dateRangeEnd"))
-                  grades = eb.get("salesByGrade") or {}
-                  print("Grades:", list(grades)[:20])
-                  for g, werte in grades.items():
-                      if "9" in str(g) and "10" not in str(g) and "9.5" not in str(g) and "9_5" not in str(g):
-                          print(f"PSA 9 ({g}):", json.dumps(werte)[:900])
-                  if eb.get("soldListings"):
-                      print("Einzelverkäufe:", json.dumps(eb["soldListings"][:3])[:900])
-              print("\nCredits/Meta:", json.dumps({k: v for k, v in daten.items() if k != "data"})[:500]
-                    if isinstance(daten, dict) else "")
+          s.headers["Authorization"] = f"Bearer {os.environ['PPT_API_KEY'].strip()}"
+          # TCGplayer-IDs der Holo-Karten (aus dem ersten Test)
+          for name, tcg in [("Pinsir #9", "45135"), ("Flareon #3", "45129"), ("Snorlax #11", "45122")]:
+              r = s.get(f"https://www.pokemonpricetracker.com/api/v2/cards/{tcg}",
+                        params={"includeEbay": "true"}, timeout=60)
+              print(f"\n================ {name} (tcgPlayerId {tcg}) HTTP {r.status_code}")
+              d = r.json()
+              k = d.get("data") or {}
+              print("printingsAvailable:", k.get("printingsAvailable"))
+              eb = k.get("ebay") or {}
+              print("ebay.updatedAt:", eb.get("updatedAt"), "| lastScrapedDate:", eb.get("lastScrapedDate"),
+                    "| dateRangeEnd:", eb.get("dateRangeEnd"))
+              sbp = eb.get("salesByPrinting")
+              if not sbp:
+                  print("KEIN salesByPrinting in der Antwort. Vorhandene ebay-Felder:", sorted(eb.keys()))
+                  continue
+              for druck, inhalt in sbp.items():
+                  g = (inhalt.get("salesByGrade") or {}).get("psa9")
+                  hist = (inhalt.get("priceHistory") or {}).get("psa9") or {}
+                  tage = sorted(hist)[-6:]
+                  print(f"\n  [{druck}] gesamt {inhalt.get('totalSales')} Verkäufe")
+                  print("   PSA 9:", json.dumps(g))
+                  print("   letzte PSA-9-Tage:", {t: hist[t] for t in tage})
+              print("\n  Credits:", json.dumps((d.get("metadata") or {}).get("apiCallsConsumed")))
