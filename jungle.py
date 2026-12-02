@@ -51,6 +51,7 @@ ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem %
 
 EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
+PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricecharting.com (Webseite)
 FANATICS_AKTIV = True
 FANATICS_ALLE_STUNDEN = 4       # Fanatics nur alle 4 Stunden abfragen (spart ReefAPI-Credits)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
@@ -89,6 +90,14 @@ GEMELDET_DATEI = DATEN / "gemeldet.txt"
 BERICHT = ORDNER / "bericht"
 EBAY_HTML = BERICHT / "angebote.html"
 ISSUE_DATEI = BERICHT / "neue_angebote.md"
+PC_BASIS = "https://www.pricecharting.com"
+PC_CSV = DATEN / "pricecharting.csv"
+PC_VERKAEUFE_CSV = DATEN / "verkaeufe_psa9.csv"
+PC_PAUSE = 3                    # Sekunden zwischen zwei PriceCharting-Seiten
+PC_SPALTEN = ["Datum", "Nr", "Karte", "PSA9_USD", "PSA10_USD", "Neuester_Verkauf_Datum",
+              "Neuester_Verkauf_USD", "Anzahl_PSA9_Verkaeufe", "Link"]
+PC_VERKAUF_SPALTEN = ["Verkaufsdatum", "Nr", "Karte", "Grade", "Preis_USD", "Gelistet_USD",
+                      "Best_Offer", "Quelle", "Titel", "Link", "ID", "Erfasst_am"]
 SPALTEN = ["Datum", "Nr", "Karte", "Grade", "Median_USD", "Verkaeufe",
            "Tage", "Low_USD", "High_USD", "Letzter_Verkauf_USD", "Letzter_Verkauf_Datum", "Link"]
 
@@ -248,12 +257,25 @@ def prozent_text(d, vorher):
 
 # ------------------------------------------------------------------ 1. Preise
 def preise_lauf(key):
+    """Täglich: PokeInvest-Mediane + PriceCharting-Werte/Verkäufe, dann Zusammenfassung."""
     tag = heute()
+    code = pokeinvest_lauf(key, tag)
+    if PRICECHARTING_AKTIV:
+        print()
+        try:
+            pricecharting_lauf(tag)
+        except Exception as e:
+            print(f"PriceCharting fehlgeschlagen: {e}", file=sys.stderr)
+    preis_zusammenfassung(tag)
+    return code
+
+
+def pokeinvest_lauf(key, tag):
     alt = csv_lesen()
     fertig = {z["Nr"] for z in alt if z["Datum"] == tag}
     offen = [k for k in KARTEN if str(k[0]) not in fertig]
     if not offen:
-        print(f"Für {tag} sind schon alle Preise gespeichert.")
+        print(f"PokeInvest: für {tag} sind schon alle Preise gespeichert.")
         return 0
 
     s = requests.Session()
@@ -285,38 +307,179 @@ def preise_lauf(key):
 
     csv_anhaengen(neue)
     print(f"\nGespeichert in daten/{CSV_DATEI.name}  ({len(offen) - fehler} Karten, {fehler} Fehler)")
-    preis_zusammenfassung(tag)
     return 1 if fehler == len(offen) else 0
+
+
+# ------------------------------------------------------------------ PriceCharting (Webseite)
+def pc_url(nr, name):
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return f"{PC_BASIS}/game/pokemon-jungle/{slug}-1st-edition-{nr}"
+
+
+def pc_zahl(text):
+    t = re.sub(r"[^\d.]", "", text or "")
+    return float(t) if t else None
+
+
+def pc_seite_lesen(session, url):
+    """Liest PSA-9-/PSA-10-Wert und die PSA-9-Einzelverkäufe einer PriceCharting-Kartenseite."""
+    from bs4 import BeautifulSoup
+    r = session.get(url, timeout=30)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+
+    def wert(html_id):
+        td = soup.find(id=html_id)
+        span = td.find("span", class_="price") if td else None
+        return pc_zahl(span.get_text(strip=True)) if span else None
+
+    verkaeufe, gesehen = [], set()
+    for box in soup.find_all("div", class_="completed-auctions-graded"):   # Bereich "Grade 9"
+        for tr in box.find_all("tr"):
+            d, t, n = (tr.find("td", class_=c) for c in ("date", "title", "numeric"))
+            if not (d and t and n):
+                continue
+            titel_a = t.find("a")
+            titel = " ".join((titel_a or t).get_text(" ", strip=True).split())
+            tl = titel.lower()
+            # nur PSA 9 (nicht 9.5, keine anderen Grader, keine Sonderversionen)
+            if not re.search(r"\bpsa\b[^\d]{0,15}9(?!\.\d|\d)", tl):
+                continue
+            if any(re.search(rf"\b{g}\b", tl) for g in ANDERE_GRADER if g != "psa"):
+                continue
+            if any(w in tl for w in ("unlimited", "no symbol", "japanese", " lot ")):
+                continue
+            preise = n.find_all("span", class_="js-price")
+            bezahlt = next((pc_zahl(sp.get_text()) for sp in preise
+                            if "listed-price-inline" not in (sp.get("class") or [])), None)
+            gelistet = next((pc_zahl(sp.get_text()) for sp in preise
+                             if "listed-price-inline" in (sp.get("class") or [])), None)
+            quelle = re.search(r"\[([^\]]+)\]", t.get_text(" ", strip=True))
+            kennung = tr.get("id") or (titel_a.get("href") if titel_a else titel)
+            if kennung in gesehen or bezahlt is None:
+                continue
+            gesehen.add(kennung)
+            verkaeufe.append({
+                "id": kennung, "datum": d.get_text(strip=True), "preis": bezahlt, "gelistet": gelistet,
+                "best_offer": gelistet is not None, "quelle": quelle.group(1) if quelle else "",
+                "titel": titel, "link": (titel_a.get("href") or "").split("?")[0] if titel_a else ""})
+    verkaeufe.sort(key=lambda v: v["datum"], reverse=True)
+    return {"psa9": wert("graded_price"), "psa10": wert("manual_only_price"), "verkaeufe": verkaeufe}
+
+
+def pc_csv_lesen(datei):
+    if not datei.exists():
+        return []
+    with open(datei, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f, delimiter=";"))
+
+
+def pc_csv_anhaengen(datei, spalten, zeilen):
+    DATEN.mkdir(exist_ok=True)
+    neu = not datei.exists()
+    with open(datei, "a", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        if neu:
+            w.writerow(spalten)
+        w.writerows(zeilen)
+
+
+def pricecharting_lauf(tag):
+    alt = pc_csv_lesen(PC_CSV)
+    fertig = {z["Nr"] for z in alt if z["Datum"] == tag}
+    offen = [k for k in KARTEN if str(k[0]) not in fertig]
+    if not offen:
+        print(f"PriceCharting: für {tag} schon gespeichert.")
+        return
+    bekannte = {z["ID"] for z in pc_csv_lesen(PC_VERKAEUFE_CSV)}
+
+    s = requests.Session()
+    s.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                      "Accept-Language": "en-US,en;q=0.9"})
+    print(f"PriceCharting: {len(offen)} Karten abfragen ...\n")
+    werte, neue_verkaeufe = [], []
+    for i, (nr, name, _) in enumerate(offen):
+        url = pc_url(nr, name)
+        try:
+            d = pc_seite_lesen(s, url)
+        except Exception as e:
+            print(f"  #{nr:<2} {name:<11} Fehler: {e}", file=sys.stderr)
+            continue
+        v = d["verkaeufe"]
+        neuester = v[0] if v else {}
+        print(f"  #{nr:<2} {name:<11} PSA 9 {geld(d['psa9']):>11} | {len(v):>2} PSA-9-Verkäufe, "
+              f"neuester {neuester.get('datum', '—')} {geld(neuester.get('preis')) if v else ''}")
+        werte.append([tag, nr, name,
+                      "" if d["psa9"] is None else f"{d['psa9']:.2f}",
+                      "" if d["psa10"] is None else f"{d['psa10']:.2f}",
+                      neuester.get("datum", ""),
+                      "" if not v else f"{neuester['preis']:.2f}", len(v), url])
+        for x in v:
+            if x["id"] not in bekannte:
+                bekannte.add(x["id"])
+                neue_verkaeufe.append([x["datum"], nr, name, "PSA 9", f"{x['preis']:.2f}",
+                                       "" if x["gelistet"] is None else f"{x['gelistet']:.2f}",
+                                       "ja" if x["best_offer"] else "", x["quelle"], x["titel"],
+                                       x["link"], x["id"], tag])
+        if i < len(offen) - 1:
+            time.sleep(PC_PAUSE)
+
+    pc_csv_anhaengen(PC_CSV, PC_SPALTEN, werte)
+    neue_verkaeufe.sort(key=lambda z: z[0])
+    pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neue_verkaeufe)
+    print(f"\nPriceCharting gespeichert: {len(werte)} Karten, {len(neue_verkaeufe)} neue PSA-9-Verkäufe.")
+
+
+def pc_letzte_verkaeufe(nr, anzahl=3):
+    """Die letzten PSA-9-Verkäufe einer Karte aus daten/verkaeufe_psa9.csv."""
+    v = [z for z in pc_csv_lesen(PC_VERKAEUFE_CSV) if z["Nr"] == str(nr)]
+    v.sort(key=lambda z: z["Verkaufsdatum"], reverse=True)
+    return v[:anzahl]
+
+
+def pc_werte_laden():
+    """Letzter PriceCharting-PSA-9-Wert je Karte."""
+    m = {}
+    for z in pc_csv_lesen(PC_CSV):
+        if z["PSA9_USD"]:
+            m[int(z["Nr"])] = (float(z["PSA9_USD"]), z["Datum"])
+    return m
+
+
+def verkauf_kurz(z):
+    bo = " (Best Offer)" if z.get("Best_Offer") == "ja" else ""
+    return f'{datum_de(z["Verkaufsdatum"])[:6]} {geld(z["Preis_USD"])}{bo}'
 
 
 def preis_zusammenfassung(tag):
     alle = csv_lesen()
+    pc = {int(z["Nr"]): z for z in pc_csv_lesen(PC_CSV) if z["Datum"] == tag}
     zeilen = []
-    gesamt = 0.0
+    gesamt = gesamt_pc = 0.0
     for nr, name, kid in KARTEN:
-        for grader, grade in PREIS_GRADES:
-            label = f"{grader} {grade}"
-            z = next((z for z in reversed(alle) if z["Nr"] == str(nr) and z["Grade"] == label
-                      and z["Datum"] == tag), None)
-            if not z or not z["Median_USD"]:
-                continue
-            if label != "PSA 9":
-                continue
-            m = float(z["Median_USD"])
+        z = next((z for z in reversed(alle) if z["Nr"] == str(nr) and z["Grade"] == "PSA 9"
+                  and z["Datum"] == tag), None)
+        m = float(z["Median_USD"]) if z and z["Median_USD"] else None
+        if m is not None:
             gesamt += m
-            vorher = letzter_preis(alle, nr, label, tag)
-            d = m - vorher if vorher else None
-            last = ""
-            if z["Letzter_Verkauf_USD"]:
-                last = f'{geld(z["Letzter_Verkauf_USD"])} ({datum_de(z["Letzter_Verkauf_Datum"])})'
-            zeilen.append(f"| #{nr} [{md(name)}]({BASIS}/card/{kid}) | {geld(m)} | "
-                          f"{prozent_text(d, vorher)} | {z['Verkaeufe']} | {last} |")
-    if zeilen:
-        zusammenfassung(
-            f"## PSA-9-Preise am {datum_de(tag)}\n\n"
-            "| Karte | Median | ggü. Vortag | Verkäufe (90 T.) | Letzter Verkauf |\n"
-            "|---|---:|---:|---:|---|\n" + "\n".join(zeilen) +
-            f"\n\n**Alle zusammen: {geld(gesamt)}** · Prices by [PokeInvest]({BASIS})\n")
+        vorher = letzter_preis(alle, nr, "PSA 9", tag) if m is not None else None
+        d = m - vorher if (m is not None and vorher) else None
+        p = pc.get(nr)
+        pc_wert = float(p["PSA9_USD"]) if p and p["PSA9_USD"] else None
+        if pc_wert is not None:
+            gesamt_pc += pc_wert
+        letzte = ", ".join(verkauf_kurz(v) for v in pc_letzte_verkaeufe(nr, 2))
+        if not letzte and z and z["Letzter_Verkauf_USD"]:
+            letzte = f'{datum_de(z["Letzter_Verkauf_Datum"])[:6]} {geld(z["Letzter_Verkauf_USD"])}'
+        zeilen.append(f"| #{nr} [{md(name)}]({BASIS}/card/{kid}) | {geld(m)} | {prozent_text(d, vorher)} | "
+                      f"[{geld(pc_wert)}]({pc_url(nr, name)}) | {md(letzte)} |")
+    zusammenfassung(
+        f"## PSA-9-Preise am {datum_de(tag)}\n\n"
+        "| Karte | PokeInvest (Median 90 T.) | ggü. Vortag | PriceCharting | Letzte PSA-9-Verkäufe |\n"
+        "|---|---:|---:|---:|---|\n" + "\n".join(zeilen) +
+        f"\n\n**Alle zusammen:** PokeInvest {geld(gesamt)} · PriceCharting {geld(gesamt_pc)}\n\n"
+        f"Prices by [PokeInvest]({BASIS}) · Werte und Verkäufe: [PriceCharting]({PC_BASIS})\n")
 
 
 # ------------------------------------------------------------------ Schlüssel
@@ -657,12 +820,21 @@ def melden(angebote):
         return
     text = (f"{len(neu)} neue Angebote bis {MELDEN_BIS_PROZENT} % des PokeInvest-Medians "
             f"({jetzt().strftime('%d.%m.%Y %H:%M')}):\n\n")
+    pc_werte = pc_werte_laden()
     for a in neu:
+        grader, grade = a["grade"].split(" ", 1)
+        pc_wert = (pc_werte.get(a["nr"]) or (None,))[0] if a["grade"] == "PSA 9" else None
+        pc_txt = f" · PriceCharting {geld(pc_wert)}" if pc_wert else ""
+        letzte = ", ".join(verkauf_kurz(v) for v in pc_letzte_verkaeufe(a["nr"], 3)) if a["grade"] == "PSA 9" else ""
         text += (f'- **{a["prozent"]:.0f} %** · {a["quelle"]} · **#{a["nr"]} {a["name"]} {a["grade"]}** · '
-                 f'{angebot_text(a)} · Median {geld(a["median"])} · {a["typ"]}\n'
-                 f'  [{md(a["titel"])}]({a["link"]})\n')
+                 f'{angebot_text(a)} · Median {geld(a["median"])}{pc_txt} · {a["typ"]}\n'
+                 f'  [{md(a["titel"])}]({a["link"]})\n'
+                 + (f'  Letzte PSA-9-Verkäufe: {md(letzte)}\n' if letzte else "")
+                 + f'  Prüfen: [eBay verkauft]({ebay_link(a["name"], grader, grade, True)}) · '
+                   f'[PriceCharting]({pc_url(a["nr"], a["name"])})\n')
     text += ("\nTitel wurden automatisch gefiltert – vor dem Kauf Bilder, Kartennummer, "
              "1st-Edition-Symbol und PSA-Zertifikat prüfen.\n")
+    BERICHT.mkdir(exist_ok=True)
     ISSUE_DATEI.write_text(text, encoding="utf-8")
     DATEN.mkdir(exist_ok=True)
     GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")

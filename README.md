@@ -5,6 +5,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | Was | Wie oft | Quelle |
 |---|---|---|
 | PSA 8 / 9 / 10 Mediane aller 16 Holos | täglich 07:17 Uhr | [PokeInvest](https://www.pokeinvest.io) (kostenlos) |
+| PSA-9-Wert + einzelne PSA-9-Verkäufe (inkl. echter Best-Offer-Preise) | täglich 07:17 Uhr | [PriceCharting](https://www.pricecharting.com) (Webseite, kostenlos) |
 | Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
 | dieselben Angebote auf Fanatics Collect | alle 4 Stunden | [ReefAPI](https://reefapi.com) (1.000 Gratis-Credits, danach ca. 2–4 $/Monat) |
 
@@ -13,6 +14,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 - **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.
 - **Alle Angebote als Webseite**: im Lauf unten bei *Artifacts* → `angebote` herunterladen → `angebote.html` öffnen.
 - **Preisverlauf**: [`daten/preise.csv`](daten/preise.csv) (wird täglich ergänzt, in Excel öffnen: Trennzeichen `;`).
+- **PriceCharting**: [`daten/pricecharting.csv`](daten/pricecharting.csv) (Tageswerte) und [`daten/verkaeufe_psa9.csv`](daten/verkaeufe_psa9.csv) (jeder PSA-9-Verkauf einmal, mit Datum, bezahltem Preis, Best Offer ja/nein und Link).
 
 ---
 
@@ -70,4 +72,6 @@ Die Uhrzeiten stehen in [`.github/workflows/jungle.yml`](.github/workflows/jungl
 Angebote werden automatisch gefiltert (falscher Grade, Non-Holo, Unlimited, No Symbol, Japanisch, Konvolute …).
 Vor dem Kauf trotzdem Bilder, Kartennummer, 1st-Edition-Symbol und PSA-Zertifikat prüfen.
 
-Prices by [PokeInvest](https://www.pokeinvest.io).
+PokeInvest: Median der letzten 90 Tage, stabil, ca. 4–5 Tage Verzögerung. PriceCharting: neueste Verkäufe meist 1–2 Tage alt. PriceCharting hat keine Gratis-API, deshalb wird die öffentliche Kartenseite einmal täglich gelesen (16 Aufrufe, mit Pause). Falls PriceCharting das blockiert, läuft alles andere normal weiter; abschalten mit `PRICECHARTING_AKTIV = False`.
+
+Prices by [PokeInvest](https://www.pokeinvest.io) · Werte und Verkäufe: [PriceCharting](https://www.pricecharting.com).
