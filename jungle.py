@@ -59,6 +59,7 @@ PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricechartin
 FANATICS_AKTIV = True           # einmal täglich (07:17) mit den Gratis-Credits; schaltet sich vor Kosten selbst ab
 FANATICS_GRATIS_CREDITS = 1000  # ReefAPI-Startguthaben; Fanatics schaltet sich ab, bevor es verbraucht ist
 FANATICS_CREDITS_RESERVE = 20   # so viele Credits bleiben sicherheitshalber übrig
+FANATICS_SUCHEN = ("jungle 1st edition holo",)   # Suchbegriffe (je Begriff mind. 1 Abfrage)
 FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
 
@@ -618,7 +619,9 @@ def fanatics_suchen(key):
     grader = sorted({g for g, _ in ANGEBOT_GRADES})
     grades = [float(x) for _, x in ANGEBOT_GRADES]
     zeilen, gesehen = [], set()
-    for gr, suchtext in [(g, q) for g in grader for q in ("jungle 1st", "jungle first edition")]:
+    # Fanatics-Titel lauten einheitlich "1999 Pokemon Jungle 1st Edition Holo <Name> #<Nr> PSA 9 ..."
+    # -> eine gezielte Suche genügt (meist < 50 Treffer = 1 Abfrage = 2 Credits pro Tag)
+    for gr, suchtext in [(g, q) for g in grader for q in FANATICS_SUCHEN]:
         for seite in range(1, FANATICS_MAX_SEITEN + 1):
             verbraucht = reef_credits_gelesen()
             if verbraucht + REEF_CREDITS_PRO_ABFRAGE > FANATICS_GRATIS_CREDITS - FANATICS_CREDITS_RESERVE:

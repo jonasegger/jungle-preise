@@ -7,7 +7,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | PSA 8 / 9 / 10 Mediane aller 16 Holos | täglich 07:17 Uhr | [PokeInvest](https://www.pokeinvest.io) (kostenlos) |
 | PSA-9-Wert + einzelne PSA-9-Verkäufe (inkl. echter Best-Offer-Preise) | täglich 07:17 Uhr | [PriceCharting](https://www.pricecharting.com) (Webseite, kostenlos) |
 | Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
-| Angebote PSA 9 auf Fanatics Collect | täglich 07:17 Uhr | [ReefAPI](https://reefapi.com), nur Gratis-Credits: reicht ca. 8 Monate, schaltet sich vor Kosten selbst ab |
+| Angebote PSA 9 auf Fanatics Collect | täglich 07:17 Uhr | [ReefAPI](https://reefapi.com), nur Gratis-Credits: reicht über ein Jahr, schaltet sich vor Kosten selbst ab |
 
 **Ergebnisse**
 - **Neue Angebote unter dem neuesten bekannten Verkaufspreis** → neues **Issue** in diesem Repo → GitHub schickt dir eine **E-Mail**.
@@ -68,7 +68,7 @@ Die Uhrzeiten stehen in [`.github/workflows/jungle.yml`](.github/workflows/jungl
 - **GitHub Actions** (privates Repo): 2.000 Gratis-Minuten/Monat. Stündlich + täglich ≈ 750–800 Minuten.
 - **eBay**: 5.000 Abfragen/Tag; stündlich × 14 Karten = 336/Tag.
 - **PokeInvest**: 1.000 Abfragen/Monat; täglich × 16 Karten ≈ 480/Monat.
-- **ReefAPI**: ca. 4 Credits pro Tag (1× täglich) → die 1.000 Gratis-Credits reichen ca. 8 Monate. Kurz vor Ende schaltet sich Fanatics automatisch ab (Hinweis per Issue) – es entstehen nie Kosten.
+- **ReefAPI**: ca. 2 Credits pro Tag (1 Abfrage, 1× täglich) → die 1.000 Gratis-Credits reichen über ein Jahr. Kurz vor Ende schaltet sich Fanatics automatisch ab (Hinweis per Issue) – es entstehen nie Kosten.
 - Geplante Läufe können sich bei GitHub zu Stoßzeiten um einige Minuten verspäten.
 
 Angebote werden automatisch gefiltert (falscher Grade, Non-Holo, Unlimited, No Symbol, Japanisch, Konvolute …).
