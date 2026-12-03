@@ -1158,29 +1158,39 @@ def ebay_link(name, grader, grade, verkauft=False):
     return f"https://{EBAY_DOMAIN.get(EBAY_MARKT, 'www.ebay.com')}/sch/i.html?{urlencode(p)}"
 
 
+EBAY_MAX_SEITEN = 6     # je 100 Treffer; nach Preis sortiert -> alle Seiten holen, sonst fallen teure Karten raus
+
+
+def ebay_abfrage(session, q, filt):
+    """Alle Treffer einer eBay-Suche (mehrere Seiten à 100)."""
+    alle = []
+    for seite in range(EBAY_MAX_SEITEN):
+        r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", timeout=30, params={
+            "q": q, "category_ids": EBAY_KATEGORIE, "filter": filt, "sort": "price",
+            "limit": "100", "offset": str(seite * 100)})
+        if r.status_code == 429:
+            raise RuntimeError("eBay-Tageslimit erreicht")
+        r.raise_for_status()
+        d = r.json()
+        alle += d.get("itemSummaries") or []
+        if not d.get("next") or len(alle) >= (d.get("total") or 0):
+            break
+        time.sleep(0.2)
+    return alle
+
+
 def ebay_suchen(session, name, grader, grade):
     filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
     if EBAY_LIEFERLAND:
         filt += f",deliveryCountry:{EBAY_LIEFERLAND}"
-    params = {"q": f"{name} jungle {grader} {grade}", "category_ids": EBAY_KATEGORIE,
-              "filter": filt, "sort": "price", "limit": "100"}
-    r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", params=params, timeout=30)
-    if r.status_code == 429:
-        raise RuntimeError("eBay-Tageslimit erreicht")
-    r.raise_for_status()
-    return r.json().get("itemSummaries") or []
+    return ebay_abfrage(session, f"{name} jungle {grader} {grade}", filt)
 
 
 def ebay_suchen_text(session, q, graded=True):
     filt = "buyingOptions:{FIXED_PRICE|AUCTION}" + (",conditionIds:{2750}" if graded else "")
     if EBAY_LIEFERLAND:
         filt += f",deliveryCountry:{EBAY_LIEFERLAND}"
-    r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", timeout=30, params={
-        "q": q, "category_ids": EBAY_KATEGORIE, "filter": filt, "sort": "price", "limit": "100"})
-    if r.status_code == 429:
-        raise RuntimeError("eBay-Tageslimit erreicht")
-    r.raise_for_status()
-    return r.json().get("itemSummaries") or []
+    return ebay_abfrage(session, q, filt)
 
 
 def angebot_auswerten(item, median):
