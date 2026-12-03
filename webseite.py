@@ -108,6 +108,39 @@ def legende():
             f'<span><i class="linie" style="background:{FARBE_PC}"></i>PriceCharting-Wert</span></div>')
 
 
+def rest_text(std):
+    if std is None:
+        return ""
+    if std <= 0:
+        return "beendet"
+    if std < 1:
+        return f"noch {std * 60:.0f} Min."
+    if std < 48:
+        h = int(std)
+        return f"noch {h} Std. {int((std - h) * 60):02d} Min."
+    return f"noch {std / 24:.0f} Tage"
+
+
+def bald_klasse(std):
+    if std is None:
+        return ""
+    return "gleich" if std <= 3 else "bald" if std <= 24 else ""
+
+
+def auktion_zelle(e):
+    """Zelle 'Endet' mit Auktions-Kennzeichen und Countdown (wird im Browser live aktualisiert)."""
+    if not e:
+        return '<td><span class="badge auktion">🔨 Auktion</span></td>', "", ""
+    std = (e - dt.datetime.now(e.tzinfo)).total_seconds() / 3600
+    kl = bald_klasse(std)
+    badge = {"gleich": '<span class="badge gleich">⏰ endet gleich</span>',
+             "bald": '<span class="badge bald">⏰ endet bald</span>'}.get(kl, "")
+    iso = e.isoformat()
+    return (f'<td class="r"><span class="badge auktion">🔨 Auktion</span> {badge}<br>'
+            f'endet {e.strftime("%d.%m. %H:%M")}<br><span class="countdown leise">{rest_text(std)}</span></td>',
+            kl, iso)
+
+
 def prozent_klasse(p):
     if p is None:
         return ""
@@ -177,16 +210,14 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
 
     def zeile(a, auktion=False):
         e = ende_wert(a)
-        ende = e.strftime("%d.%m. %H:%M") if e else ""
-        rest = ""
-        if e:
-            jetzt_ = dt.datetime.now(e.tzinfo)
-            std = (e - jetzt_).total_seconds() / 3600
-            rest = f"in {std:.0f} Std." if std < 48 else f"in {std / 24:.0f} Tagen"
-        klasse = prozent_klasse(a["prozent"]) if (not auktion or (e and std <= 24)) else ""
-        spalte_art = (f'<td class="r">{ende}<br><span class="leise">{rest}</span></td>' if auktion
-                      else f'<td>{E(a["typ"])}</td>')
-        return (f'<tr class="{klasse}"><td class="r"><b>{a["prozent"]:.0f} %</b></td>'
+        if auktion:
+            spalte_art, klasse, iso = auktion_zelle(e)
+            pk = prozent_klasse(a["prozent"]) if klasse else ""      # Preisfarbe erst in den letzten 24 Std.
+        else:
+            spalte_art, klasse, iso = f'<td>{E(a["typ"])}</td>', prozent_klasse(a["prozent"]), ""
+            pk = ""
+        return (f'<tr class="{klasse}"{f" data-ende={chr(34)}{iso}{chr(34)}" if iso else ""}>'
+                f'<td class="r {pk}"><b>{a["prozent"]:.0f} %</b></td>'
                 f'<td>{E(a.get("quellen") or a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
                 f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
                 f'<td>{E(a.get("vergleich_text") or "")}</td>{spalte_art}'
@@ -202,8 +233,10 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         "<h3>Sofortkauf / Buy Now (bis 130 %)</h3>"
         + ((kopf.format(preis="Preis inkl. Versand", r="", art="Art") + "".join(zeile(a) for a in sofort)
             + "</tbody></table>") if sofort else '<p class="leise">Zurzeit keine Sofortkauf-Angebote bis 130 %.</p>')
-        + "<h3 style='margin-top:18px'>Laufende Auktionen</h3>"
-          "<p class='leise'>Aktuelles Gebot – steigt meist bis zum Ende. Farbig markiert erst in den letzten 24 Stunden.</p>"
+        + "<h3 style='margin-top:18px'>Laufende Auktionen <span class='leise'>(nach Ende sortiert, nächste zuerst)</span></h3>"
+          "<p class='leise'>Aktuelles Gebot – steigt meist bis zum Ende. <span class='badge bald'>⏰ endet bald</span> = "
+          "unter 24 Std., <span class='badge gleich'>⏰ endet gleich</span> = unter 3 Std.; der Countdown läuft live, "
+          "beendete Auktionen verschwinden. Preisfarbe (% vom Vergleich) erst in den letzten 24 Std.</p>"
         + ((kopf.format(preis="Aktuelles Gebot", r=" class='r'", art="Endet") + "".join(zeile(a, True) for a in auktionen)
             + "</tbody></table>") if auktionen else '<p class="leise">Zurzeit keine laufenden Auktionen.</p>'))
     fan_txt = f" · Fanatics-Angebote Stand {E(fanatics_stand)}" if fanatics_stand else ""
@@ -211,13 +244,15 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
     # ---- Sets & Lots
     def set_zeile(a):
         e = ende_wert(a)
-        art = E(a.get("typ", ""))
-        if a.get("auktion") and e:
-            art = f'Auktion, endet {e.strftime("%d.%m. %H:%M")}'
+        if a.get("auktion"):
+            art, klasse, iso = auktion_zelle(e)
+        else:
+            art, klasse, iso = f'<td>{E(a.get("typ", ""))}</td>', "", ""
         p = f'{a["prozent"]:.0f} %' if a.get("prozent") else "—"
-        return (f'<tr><td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b></td>'
+        return (f'<tr class="{klasse}"{f" data-ende={chr(34)}{iso}{chr(34)}" if iso else ""}>'
+                f'<td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b></td>'
                 f'<td>{E(a.get("karten_text", ""))}</td><td>{E(", ".join(a.get("grades") or []))}</td>'
-                f'<td class="r">{p}</td><td>{E(a.get("vergleich_text") or "")}</td><td>{art}</td>'
+                f'<td class="r">{p}</td><td>{E(a.get("vergleich_text") or "")}</td>{art}'
                 f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:90])}</a>{weitere(a)}</td></tr>')
     namen = {nr: name for nr, name, _, _ in karten}
 
@@ -227,12 +262,18 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
             return "komplettes Holo-Set (16)"
         return (f"{len(nrn)} Karten: " + ", ".join(f"#{n} {namen.get(n, '')}" for n in sorted(nrn))) if nrn else "—"
     sv = sorted(sets_verkauft, key=lambda z: z["Verkaufsdatum"], reverse=True)[:60]
+    set_kopf = ("<table><thead><tr><th>Quelle</th><th class='r'>{preis}</th><th>Karten</th><th>Noten</th>"
+                "<th class='r'>% der Summe</th><th>Vergleich</th><th>{art}</th><th>Angebot</th></tr></thead><tbody>")
+    sets_sofort = sorted([a for a in sets_angebote if not a.get("auktion")], key=lambda a: a.get("gesamt_usd") or 0)
+    sets_auktion = sorted([a for a in sets_angebote if a.get("auktion")],
+                          key=lambda a: ende_wert(a) or dt.datetime.max.replace(tzinfo=dt.timezone.utc))
     sets_html = (
-        "<h3>Aktuelle Angebote</h3>"
-        + (("<table><thead><tr><th>Quelle</th><th class='r'>Preis</th><th>Karten</th><th>Noten</th>"
-            "<th class='r'>% der Summe</th><th>Vergleich</th><th>Art</th><th>Angebot</th></tr></thead><tbody>"
-            + "".join(set_zeile(a) for a in sets_angebote) + "</tbody></table>") if sets_angebote
-           else '<p class="leise">Zurzeit keine Sets/Lots gefunden.</p>')
+        "<h3>Sofortkauf / Buy Now</h3>"
+        + ((set_kopf.format(preis="Preis", art="Art") + "".join(set_zeile(a) for a in sets_sofort)
+            + "</tbody></table>") if sets_sofort else '<p class="leise">Zurzeit keine Sets/Lots zum Sofortkauf.</p>')
+        + "<h3 style='margin-top:18px'>Laufende Auktionen <span class='leise'>(nach Ende sortiert)</span></h3>"
+        + ((set_kopf.format(preis="Aktuelles Gebot", art="Endet") + "".join(set_zeile(a) for a in sets_auktion)
+            + "</tbody></table>") if sets_auktion else '<p class="leise">Zurzeit keine Set-/Lot-Auktionen.</p>')
         + "<h3 style='margin-top:18px'>Verkaufte Sets/Lots</h3>"
         + (("<table><thead><tr><th>Datum</th><th class='r'>Preis</th><th>Karten</th><th>Noten</th><th>Art</th>"
             "<th>Quelle</th><th>Titel</th></tr></thead><tbody>"
@@ -280,14 +321,22 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
 <meta name="robots" content="noindex, nofollow">
 <title>Jungle 1st Edition Holo – Preise & Angebote</title>
 <style>
-:root{{--flaeche:#ffffff;--text:#191919;--leise:#666666;--linie:#e6e6e6;--hell:#f6f7f9;--gut:#e3f4e6;--ok:#fff6d6;--a:#1b64be}}
-@media (prefers-color-scheme:dark){{:root{{--flaeche:#191919;--text:#efefef;--leise:#9c9c9c;--linie:#333;--hell:#222;--gut:#173a20;--ok:#3a3216;--a:#84b9f3}}}}
+:root{{--flaeche:#ffffff;--text:#191919;--leise:#666666;--linie:#e6e6e6;--hell:#f6f7f9;--gut:#e3f4e6;--ok:#fff6d6;--a:#1b64be;
+--bald:#fff1e5;--gleich:#fde8e6;--b-auk:#dbe9fb;--b-auk-t:#1b4f91;--b-bald:#ffdcc0;--b-bald-t:#8a3f00;--b-gl:#ffd0cc;--b-gl-t:#9b1c1c}}
+@media (prefers-color-scheme:dark){{:root{{--flaeche:#191919;--text:#efefef;--leise:#9c9c9c;--linie:#333;--hell:#222;--gut:#173a20;--ok:#3a3216;--a:#84b9f3;
+--bald:#3a2614;--gleich:#3d1a18;--b-auk:#1d3555;--b-auk-t:#b9d6fa;--b-bald:#5a3415;--b-bald-t:#ffc48f;--b-gl:#5c201c;--b-gl-t:#ffb4ad}}}}
 *{{box-sizing:border-box}} body{{margin:0;background:var(--flaeche);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
 main{{max-width:1100px;margin:0 auto;padding:20px 16px 60px}} h1{{font-size:22px;margin:0 0 4px}} h2{{font-size:17px;margin:34px 0 10px}}
 h3{{font-size:15px;margin:0 0 2px}} a{{color:var(--a)}} .leise{{color:var(--leise)}} .r{{text-align:right;white-space:nowrap}} .c{{text-align:center}}
 nav a{{margin-right:14px}} .tabelle{{overflow-x:auto}} table{{border-collapse:collapse;width:100%;font-size:13px}}
 th,td{{padding:6px 8px;border-bottom:1px solid var(--linie);text-align:left;vertical-align:top}} th{{background:var(--hell);font-weight:600}}
-tr.gut td{{background:var(--gut)}} tr.ok td{{background:var(--ok)}}
+tr.gut td{{background:var(--gut)}} tr.ok td{{background:var(--ok)}} td.gut{{background:var(--gut)}} td.ok{{background:var(--ok)}}
+tr.bald td{{background:var(--bald)}} tr.gleich td{{background:var(--gleich)}}
+tr.bald td:first-child{{box-shadow:inset 4px 0 0 #f47230}} tr.gleich td:first-child{{box-shadow:inset 4px 0 0 #d93025}}
+tr.bald td.gut,tr.gleich td.gut{{background:var(--gut)}} tr.bald td.ok,tr.gleich td.ok{{background:var(--ok)}}
+.badge{{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}}
+.badge.auktion{{background:var(--b-auk);color:var(--b-auk-t)}} .badge.bald{{background:var(--b-bald);color:var(--b-bald-t)}}
+.badge.gleich{{background:var(--b-gl);color:var(--b-gl-t)}}
 .karten{{display:grid;grid-template-columns:repeat(auto-fill,minmax(480px,1fr));gap:18px}}
 .karte{{border:1px solid var(--linie);border-radius:10px;padding:14px}} .diagramm{{width:100%;height:auto;display:block;margin-top:6px}}
 .diagramm .raster{{stroke:var(--linie);stroke-width:1}} .diagramm .achse{{fill:var(--leise);font-size:11px}}
@@ -325,5 +374,33 @@ PSA-9-Vergleichswerte der im Titel erkannten Karten – bei anderen Noten nur zu
 
 <p class="leise" style="margin-top:40px">Daten: <a href="https://www.pokeinvest.io">Prices by PokeInvest</a> ·
 <a href="https://www.pricecharting.com">PriceCharting</a> · eBay · Fanatics Collect. Automatisch erzeugt, keine Gewähr.</p>
-</main></body></html>"""
+</main>
+<script>
+// Countdown der Auktionen live aktualisieren; beendete Auktionen ausblenden
+(function () {{
+  function rest(std) {{
+    if (std <= 0) return "beendet";
+    if (std < 1) return "noch " + Math.round(std * 60) + " Min.";
+    if (std < 48) {{ var h = Math.floor(std); var m = Math.floor((std - h) * 60); return "noch " + h + " Std. " + (m < 10 ? "0" : "") + m + " Min."; }}
+    return "noch " + Math.round(std / 24) + " Tage";
+  }}
+  function tick() {{
+    document.querySelectorAll("tr[data-ende]").forEach(function (tr) {{
+      var std = (new Date(tr.getAttribute("data-ende")) - new Date()) / 3600000;
+      if (std <= 0) {{ tr.style.display = "none"; return; }}
+      var c = tr.querySelector(".countdown"); if (c) c.textContent = rest(std);
+      tr.classList.toggle("gleich", std <= 3);
+      tr.classList.toggle("bald", std > 3 && std <= 24);
+      var b = tr.querySelector(".badge.bald, .badge.gleich");
+      if (std <= 24) {{
+        if (!b) {{ b = document.createElement("span"); var a = tr.querySelector(".badge.auktion"); if (a) a.after(" ", b); }}
+        b.className = "badge " + (std <= 3 ? "gleich" : "bald");
+        b.textContent = std <= 3 ? "⏰ endet gleich" : "⏰ endet bald";
+      }}
+    }});
+  }}
+  tick(); setInterval(tick, 60000);
+}})();
+</script>
+</body></html>"""
     (ziel / "index.html").write_text(seite, encoding="utf-8")

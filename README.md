@@ -17,6 +17,10 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 Holo-Sets werden erkannt und getrennt gezeigt (Webseite „Sets & Lots“, Issue, `daten/sets_verkauft.csv`).
 Vergleich = Summe der PSA-9-Vergleichswerte der erkannten Karten.
 
+**Auktionen** sind mit 🔨 gekennzeichnet und nach Ende sortiert (nächste zuerst); unter 24 Std. orange
+„⏰ endet bald“, unter 3 Std. rot „⏰ endet gleich“. Der Countdown läuft auf der Webseite live, beendete Auktionen
+werden ausgeblendet.
+
 **Gleiche Angebote** auf mehreren Plattformen (gleiche PSA-Cert-Nr. oder gleiche Karte zum gleichen Sofortkaufpreis)
 werden zu einem Eintrag zusammengefasst – der günstigste oben, die anderen als „Auch: …“.
 

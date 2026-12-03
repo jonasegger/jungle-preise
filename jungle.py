@@ -1535,12 +1535,17 @@ def melden(angebote, sets=()):
     text = (f"{anzahl} {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
             f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n") if neu else ""
     pc_werte = pc_werte_laden()
+    neu.sort(key=lambda a: (not a.get("auktion"), a.get("ende_dt") or jetzt(), a["prozent"] or 0))
     for a in neu:
         grader, grade = a["grade"].split(" ", 1)
         pc_wert = (pc_werte.get(a["nr"]) or (None,))[0] if a["grade"] == "PSA 9" else None
         pc_txt = f" · PriceCharting {geld(pc_wert)}" if pc_wert else ""
         letzte = ", ".join(verkauf_kurz(v) for v in pc_letzte_verkaeufe(a["nr"], 3)) if a["grade"] == "PSA 9" else ""
-        text += (f'- **{a["prozent"]:.0f} %** · {a["quelle"]} · **#{a["nr"]} {a["name"]} {a["grade"]}** · '
+        auk = ""
+        if a.get("auktion"):
+            std = ((a["ende_dt"] - jetzt()).total_seconds() / 3600) if a.get("ende_dt") else None
+            auk = "🔨 **Auktion** · " + (f"⏰ endet in {int(std)} Std. {int((std % 1) * 60):02d} Min. · " if std else "")
+        text += (f'- {auk}**{a["prozent"]:.0f} %** · {a["quelle"]} · **#{a["nr"]} {a["name"]} {a["grade"]}** · '
                  f'{angebot_text(a)} · Vergleich: {a["vergleich_text"]} · Median {geld(a["median"])}{pc_txt} · {a["typ"]}\n'
                  f'  [{md(a["titel"])}]({a["link"]})\n'
                  + (f'  Letzte PSA-9-Verkäufe: {md(letzte)}\n' if letzte else "")
@@ -1554,7 +1559,7 @@ def melden(angebote, sets=()):
                  f"{'' if len(neue_sets) == 1 else 'e'} (Jungle 1st Edition Holo, PSA)\n\n")
         for a in neue_sets:
             p = f' · **{a["prozent"]:.0f} %** der Summe' if a.get("prozent") else ""
-            text += (f'- {a["quelle"]} · **{geld(a.get("gesamt_usd"))}** · {a["karten_text"]}'
+            text += (f'- {"🔨 **Auktion** · " if a.get("auktion") else ""}{a["quelle"]} · **{geld(a.get("gesamt_usd"))}** · {a["karten_text"]}'
                      f'{" · Noten " + ", ".join(a["grades"]) if a.get("grades") else ""}{p} · {a["typ"]}\n'
                      f'  [{md(a["titel"])}]({a["link"]})\n'
                      + (f'  {md(a["vergleich_text"])}\n' if a.get("vergleich_text") else "")
