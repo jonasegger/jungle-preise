@@ -164,12 +164,16 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 e = None
         return e
 
+    def zusatz(a):
+        return f'<div class="leise">{E(a["zusatz_text"])}</div>' if a.get("zusatz_text") else ""
+
     def weitere(a):
         if not a.get("weitere"):
-            return ""
+            return zusatz(a)
         teile = " · ".join(f'<a href="{E(x["link"])}" target="_blank" rel="noopener">{E(x["quelle"])} '
                            f'{geld(x.get("gesamt_usd"))}</a>' for x in a["weitere"])
-        return f'<div class="leise">Auch: {teile} <span title="{E(a.get("gleich_grund", ""))}">ⓘ</span></div>'
+        return (f'<div class="leise">Auch: {teile} <span title="{E(a.get("gleich_grund", ""))}">ⓘ</span></div>'
+                + zusatz(a))
 
     def zeile(a, auktion=False):
         e = ende_wert(a)
@@ -298,7 +302,9 @@ tr.gut td{{background:var(--gut)}} tr.ok td{{background:var(--ok)}}
 <nav><a href="#angebote">Angebote</a><a href="#sets">Sets &amp; Lots</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
 
 <h2 id="angebote">Aktuelle Angebote</h2>
-<p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.</p>
+<p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.
+eBay-Preise inkl. Versand. Fanatics: Karte liegt im Vault – Kartengebühr (2,9 %), Auslieferung (ca. 3 % des Werts + FedEx)
+und ggf. Einfuhrabgaben kommen dazu und sind bei jedem Angebot vermerkt, aber nicht im % eingerechnet.</p>
 <div class="tabelle">{angebote_html}</div>
 
 <h2 id="sets">Sets &amp; Lots</h2>

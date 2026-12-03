@@ -67,6 +67,8 @@ FANATICS_GRATIS_CREDITS = 1000  # ReefAPI-Startguthaben; Fanatics schaltet sich 
 FANATICS_CREDITS_RESERVE = 20   # so viele Credits bleiben sicherheitshalber übrig
 FANATICS_SUCHEN = ("jungle 1st edition holo",)   # Suchbegriffe (je Begriff mind. 1 Abfrage)
 FANATICS_AUFGELD = 0.20         # Käufer-Aufgeld auf Fanatics-Auktionen (für den Preisvergleich)
+FANATICS_KARTENGEBUEHR = 0.029  # Zahlung per Kreditkarte/Apple Pay/Google Pay (ACH nur mit US-Bankkonto)
+FANATICS_AUSLIEFERUNG = 0.03    # Auslieferung aus dem Vault: ca. 3 % des Werts (nach 90 Tagen ca. 1 %) + FedEx
 FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits je Abfrage)
 # Neue Verkäufe (alle 16 Karten, PSA 9) – beide Dienste im Gratis-Plan:
 #   CompsAPI:     eBay-Verkäufe am selben Tag, mit echtem Best-Offer-Preis (100 Anfragen/Monat)
@@ -1091,9 +1093,14 @@ def fanatics_auswerten(row, median):
         hinweis.append(f'Cert {row["cert"]}')
     if row.get("ships_internationally") is False:
         hinweis.append("kein internationaler Versand")
+    karte_geb = round(gesamt * FANATICS_KARTENGEBUEHR, 2)
+    auslief = round(gesamt * FANATICS_AUSLIEFERUNG, 2)
+    zusatz = (f"Zusatzkosten (nicht im Preis): Kartenzahlung +2,9 % ≈ ${karte_geb:,.2f} · "
+              f"Auslieferung aus dem Vault ca. 3 % ≈ ${auslief:,.2f} + FedEx-Versand · ggf. Einfuhrabgaben")
     return {"quelle": "Fanatics", "auktion": typ_roh in ("weekly", "premier"), "ende_dt": ende_dt,
             "titel": row.get("title", ""), "preis": preis, "versand": None,
-            "versand_text": "Vault", "gesamt": gesamt, "waehrung": "USD", "gesamt_usd": gesamt,
+            "versand_text": "Vault, Versand extra", "zusatz_text": zusatz,
+            "zusatz_usd": round(karte_geb + auslief, 2), "gesamt": gesamt, "waehrung": "USD", "gesamt_usd": gesamt,
             "prozent": prozent, "typ": typ, "verkaeufer": " · ".join(hinweis), "link": row.get("url", "")}
 
 
@@ -1537,6 +1544,7 @@ def melden(angebote, sets=()):
                  f'{angebot_text(a)} · Vergleich: {a["vergleich_text"]} · Median {geld(a["median"])}{pc_txt} · {a["typ"]}\n'
                  f'  [{md(a["titel"])}]({a["link"]})\n'
                  + (f'  Letzte PSA-9-Verkäufe: {md(letzte)}\n' if letzte else "")
+                 + (f'  {md(a["zusatz_text"])}\n' if a.get("zusatz_text") else "")
                  + "".join(f'  Auch bei {x["quelle"]}: [{geld(x["gesamt_usd"])}]({x["link"]})'
                            f' ({a.get("gleich_grund", "")})\n' for x in a.get("weitere", []))
                  + f'  Prüfen: [eBay verkauft]({ebay_link(a["name"], grader, grade, True)}) · '
@@ -1550,6 +1558,7 @@ def melden(angebote, sets=()):
                      f'{" · Noten " + ", ".join(a["grades"]) if a.get("grades") else ""}{p} · {a["typ"]}\n'
                      f'  [{md(a["titel"])}]({a["link"]})\n'
                      + (f'  {md(a["vergleich_text"])}\n' if a.get("vergleich_text") else "")
+                     + (f'  {md(a["zusatz_text"])}\n' if a.get("zusatz_text") else "")
                      + "".join(f'  Auch bei {x["quelle"]}: [{geld(x["gesamt_usd"])}]({x["link"]})\n'
                                for x in a.get("weitere", [])))
     text += ("\nTitel wurden automatisch gefiltert – vor dem Kauf Bilder, Kartennummer, "
