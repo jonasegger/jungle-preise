@@ -8,7 +8,7 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 | PSA-9-Wert + einzelne PSA-9-Verkäufe (inkl. echter Best-Offer-Preise) | täglich 07:17 Uhr | [PriceCharting](https://www.pricecharting.com) (Webseite, kostenlos) |
 | Neue PSA-9-Verkäufe auf eBay, mit echtem Best-Offer-Preis (meist am selben Tag) | täglich 07:17 Uhr | [CompsAPI](https://compsapi.com) Gratis-Plan (100 Anfragen/Monat), 1 Anfrage pro Tag |
 | Neue PSA-9-Verkäufe auf Fanatics Collect, Goldin u. a. (ca. 1 Tag Verzögerung) | täglich 07:17 Uhr | [The Card API](https://www.thecardapi.com) Gratis-Plan (2.000 Zeilen/Tag) |
-| Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos) |
+| Angebote PSA 9, 14 Karten (ohne Electrode, Victreebel) | stündlich | eBay Browse-API (kostenlos), ebay.com + ebay.de; Suche je Karte: `Name "psa 9" jungle (holo,foil,"Nr/64") (edition,"1st ed") -non` |
 | Angebote PSA 9 auf Fanatics Collect | täglich 07:17 Uhr | [ReefAPI](https://reefapi.com), nur Gratis-Credits: reicht über ein Jahr, schaltet sich vor Kosten selbst ab |
 
 **Webseite (für dich und deinen Bruder):** https://jonasegger.github.io/jungle-preise/ – aktuelle Angebote, Preisübersicht, Verlauf aller PSA-9-Verkäufe je Karte und alle gemeldeten Angebote. Wird bei jedem Lauf aktualisiert.

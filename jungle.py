@@ -59,7 +59,8 @@ MELDEN_UNTER_PROZENT = 100      # Issue nur für Angebote UNTER diesem % des Ver
 ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Vergleichswerts
 AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb dieser Stunden enden
 
-EBAY_MARKT = "EBAY_US"          # oder "EBAY_DE", "EBAY_GB" ...
+EBAY_MARKT = "EBAY_US"          # Haupt-Marktplatz (für Links "eBay verkauft")
+EBAY_MAERKTE = ("EBAY_US", "EBAY_DE")   # hier wird nach Angeboten gesucht (gleiche Artikel nur einmal)
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
 PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricecharting.com (Webseite)
 FANATICS_AKTIV = True           # einmal täglich (07:17) mit den Gratis-Credits; schaltet sich vor Kosten selbst ab
@@ -700,7 +701,7 @@ KOMPLETT_MUSTER = (r"complete\s+(?:1st\s+edition\s+)?(?:jungle\s+)?holo\s+set", 
 def set_erkennen(titel, grader=None):
     """Set/Lot aus mehreren Jungle-1st-Edition-Holos in PSA? -> {"karten": [nr...], "komplett", "grades"} oder None"""
     t = f" {titel.lower()} "
-    if "jungle" not in t or not re.search(r"\b(1st|first)\b", t):
+    if "jungle" not in t or not re.search(r"\b(1st|first)\b|\b1\.\s?(ed|auflage)|erste\s+(edition|auflage)", t):
         return None
     if "psa" not in t and str(grader or "").upper() != "PSA":
         return None
@@ -967,7 +968,7 @@ def karte_passt(titel, nr, name):
     t = titel.lower()
     if not re.search(name_muster(name), t):
         return False
-    if "jungle" not in t or not re.search(r"\b(1st|first)\b", t):
+    if "jungle" not in t or not re.search(r"\b(1st|first)\b|\b1\.\s?(ed|auflage)|erste\s+(edition|auflage)", t):
         return False
     if any(w in t for w in TITEL_AUSSCHLUSS):
         return False
@@ -1350,13 +1351,25 @@ def angebote_lauf():
         except Exception as e:
             fehler.append(f"eBay: {e}")
             token = None
-        if token:
+        gesehen = set()      # derselbe Artikel erscheint auf mehreren Marktplätzen -> nur einmal
+
+        def neu_gesehen(it):
+            teile = (it.get("itemId") or "").split("|")
+            k = it.get("legacyItemId") or (teile[1] if len(teile) > 1 else it.get("itemId"))
+            if k in gesehen:
+                return False
+            gesehen.add(k)
+            return True
+
+        for markt in (EBAY_MAERKTE if token else ()):
             s = requests.Session()
             s.headers.update({"Authorization": f"Bearer {token}",
-                              "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKT})
+                              "X-EBAY-C-MARKETPLACE-ID": markt})
             if EBAY_LIEFERLAND:
                 s.headers["X-EBAY-C-ENDUSERCTX"] = f"contextualLocation=country%3D{EBAY_LIEFERLAND}"
-            print(f"eBay-Suche ({EBAY_MARKT}) ...")
+            quelle = "eBay" if markt == "EBAY_US" else "eBay." + markt.split("_")[1].lower()
+            print(f"eBay-Suche ({markt}) ...")
+            vorher_markt = len(angebote)
             for nr, name, _ in angebots_karten():
                 for grader, grade in ANGEBOT_GRADES:
                     label = f"{grader} {grade}"
@@ -1367,13 +1380,16 @@ def angebote_lauf():
                         fehler.append(f"eBay #{nr} {name} {label}: {e}")
                         continue
                     for it in items:
+                        if not neu_gesehen(it):
+                            continue
                         if titel_passt(it.get("title", ""), nr, name, grader, grade):
                             a = angebot_auswerten(it, median)
-                            a.update({"nr": nr, "name": name, "grade": label, "median": median})
+                            a.update({"nr": nr, "name": name, "grade": label, "median": median, "quelle": quelle})
                             angebote.append(a)
                         else:
                             set_pruefen(it)
                     time.sleep(0.3)
+            print(f"  {len(angebote) - vorher_markt} passende Einzelkarten-Angebote (neu auf {markt})")
             if SETS_AKTIV:
                 for q in SETS_EBAY_SUCHEN:
                     try:
