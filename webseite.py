@@ -45,7 +45,7 @@ def _schoene_schritte(lo, hi, n=4):
 
 
 def diagramm(verkaeufe, median_reihe, pc_reihe, tage=180, breite=720, hoehe=240):
-    """SVG: Punkte = Einzelverkäufe, Linien = Tageswerte. Native Tooltips über <title>."""
+    """SVG: Punkte = Einzelverkäufe, Linien = Tageswerte. Tooltip beim Überfahren, Klick öffnet den Verkauf."""
     heute = dt.date.today()
     start = heute - dt.timedelta(days=tage)
     pkt = [(dt.date.fromisoformat(v["Verkaufsdatum"][:10]), float(v["Preis_USD"]), v)
@@ -86,17 +86,24 @@ def diagramm(verkaeufe, median_reihe, pc_reihe, tage=180, breite=720, hoehe=240)
             teile.append(f'<polyline points="{pfad}" fill="none" stroke="{farbe}" stroke-width="2" '
                          f'stroke-linejoin="round" stroke-linecap="round"/>')
         for d, w in reihe:
-            teile.append(f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="{3 if len(reihe) >= 2 else 4}" fill="{farbe}">'
-                         f'<title>{name} {datum_de(d.isoformat())}: {geld(w)}</title></circle>')
+            teile.append(f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="{3 if len(reihe) >= 2 else 4}" fill="{farbe}"/>'
+                         f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="7" class="ziel" '
+                         f'data-tip="{E(name)}&#10;{datum_de(d.isoformat())}: {geld(w)}"/>')
     for d, w, v in pkt:
         bo = v.get("Best_Offer") == "ja"
-        tip = (f'{datum_de(d.isoformat())}: {geld(w)}'
-               + (f' (Best Offer, gelistet {geld(v.get("Gelistet_USD"))})' if bo else "")
-               + (" (evtl. Best Offer – Angebotspreis)" if v.get("Best_Offer") == "möglich" else "")
-               + f' – {v.get("Quelle", "")}')
+        link = v.get("Link") or ""
+        tip = (f'{datum_de(d.isoformat())} · {geld(w)}'
+               + (f'&#10;Best Offer (gelistet {geld(v.get("Gelistet_USD"))})' if bo and v.get("Gelistet_USD")
+                  else "&#10;Best Offer" if bo else "")
+               + ("&#10;evtl. Best Offer – Angebotspreis" if v.get("Best_Offer") == "möglich" else "")
+               + f'&#10;{E(v.get("Quelle", ""))}'
+               + (f'&#10;{E((v.get("Titel") or "")[:90])}' if v.get("Titel") else "")
+               + ("&#10;» Klick öffnet den Verkauf" if link else ""))
         fuell = "var(--flaeche)" if bo else FARBE_VERKAUF
         teile.append(f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="4.5" fill="{fuell}" stroke="{FARBE_VERKAUF}" '
-                     f'stroke-width="2" class="pkt"><title>{E(tip)}</title></circle>')
+                     f'stroke-width="2" class="pkt"/>'
+                     f'<circle cx="{x(d):.1f}" cy="{y(w):.1f}" r="10" class="ziel{" link" if link else ""}" '
+                     f'data-tip="{tip}"{f" data-link={chr(34)}{E(link)}{chr(34)}" if link else ""}/>')
     teile.append("</svg>")
     return "".join(teile)
 
@@ -216,7 +223,9 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         else:
             spalte_art, klasse, iso = f'<td>{E(a["typ"])}</td>', prozent_klasse(a["prozent"]), ""
             pk = ""
-        return (f'<tr class="{klasse}"{f" data-ende={chr(34)}{iso}{chr(34)}" if iso else ""}>'
+        return (f'<tr class="{klasse}"{f" data-ende={chr(34)}{iso}{chr(34)}" if iso else ""} '
+                f'data-nr="{a["nr"]}" data-quelle="{E((a.get("quellen") or a["quelle"]).lower())}" '
+                f'data-art="{"auktion" if auktion else "sofort"}" data-prozent="{a["prozent"]:.1f}">'
                 f'<td class="r {pk}"><b>{a["prozent"]:.0f} %</b></td>'
                 f'<td>{E(a.get("quellen") or a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
                 f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
@@ -249,7 +258,12 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         else:
             art, klasse, iso = f'<td>{E(a.get("typ", ""))}</td>', "", ""
         p = f'{a["prozent"]:.0f} %' if a.get("prozent") else "—"
-        return (f'<tr class="{klasse}"{f" data-ende={chr(34)}{iso}{chr(34)}" if iso else ""}>'
+        nrs = " ".join(str(n) for n in a.get("karten") or [])
+        pz = f' data-prozent="{a["prozent"]:.1f}"' if a.get("prozent") else ""
+        return (f'<tr class="{klasse}"{f" data-ende={chr(34)}{iso}{chr(34)}" if iso else ""} '
+                f'data-nr="{nrs}" data-quelle="{E((a.get("quellen") or a["quelle"]).lower())}" '
+                f'data-art="{"auktion" if a.get("auktion") else "sofort"}"'
+                f'{pz}>'
                 f'<td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b></td>'
                 f'<td>{E(a.get("karten_text", ""))}</td><td>{E(", ".join(a.get("grades") or []))}</td>'
                 f'<td class="r">{p}</td><td>{E(a.get("vergleich_text") or "")}</td>{art}'
@@ -287,7 +301,8 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
     # ---- Verlauf gemeldeter Angebote
     vz = []
     for z in sorted(verlauf, key=lambda z: z["Gemeldet"], reverse=True)[:100]:
-        vz.append(f'<tr><td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
+        vz.append(f'<tr data-nr="{E(z["Nr"])}" data-quelle="{E(z["Quelle"].lower())}" data-prozent="{E(z["Prozent"])}">'
+                  f'<td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
                   f'<td class="r">{geld(z["Preis_USD"])}</td><td class="r">{E(z["Prozent"])} %</td>'
                   f'<td>{E(z["Vergleich"])}</td><td><a href="{E(z["Link"])}" target="_blank" rel="noopener">'
                   f'{E(z["Titel"][:70])}</a></td></tr>')
@@ -340,7 +355,14 @@ tr.bald td.gut,tr.gleich td.gut{{background:var(--gut)}} tr.bald td.ok,tr.gleich
 .karten{{display:grid;grid-template-columns:repeat(auto-fill,minmax(480px,1fr));gap:18px}}
 .karte{{border:1px solid var(--linie);border-radius:10px;padding:14px}} .diagramm{{width:100%;height:auto;display:block;margin-top:6px}}
 .diagramm .raster{{stroke:var(--linie);stroke-width:1}} .diagramm .achse{{fill:var(--leise);font-size:11px}}
-.diagramm .pkt:hover{{stroke-width:3}} details{{margin-top:6px}} summary{{cursor:pointer;color:var(--a)}}
+.diagramm .ziel{{fill:transparent;cursor:default}} .diagramm .ziel.link{{cursor:pointer}}
+#tip{{position:fixed;z-index:50;pointer-events:none;background:var(--flaeche);color:var(--text);border:1px solid var(--linie);
+  border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.45;white-space:pre-line;max-width:320px;
+  box-shadow:0 4px 14px rgba(0,0,0,.15);display:none}}
+.filter{{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;background:var(--hell);border:1px solid var(--linie);
+  border-radius:10px;padding:10px 12px;font-size:13px}}
+.filter select,.filter input,.filter button{{font:inherit;padding:4px 6px;border:1px solid var(--linie);border-radius:6px;
+  background:var(--flaeche);color:var(--text)}} .filter button{{cursor:pointer}} .filter .suche input{{width:210px}} details{{margin-top:6px}} summary{{cursor:pointer;color:var(--a)}}
 .legende{{display:flex;flex-wrap:wrap;gap:16px;margin:6px 0 12px;color:var(--leise);font-size:12px}}
 .dot{{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}}
 .dot.hohl{{background:transparent;border:2px solid}} .linie{{display:inline-block;width:16px;height:2px;margin-right:6px;vertical-align:3px}}
@@ -351,6 +373,17 @@ tr.bald td.gut,tr.gleich td.gut{{background:var(--gut)}} tr.bald td.ok,tr.gleich
 <nav><a href="#angebote">Angebote</a><a href="#sets">Sets &amp; Lots</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
 
 <h2 id="angebote">Aktuelle Angebote</h2>
+<div class="filter" id="filter">
+  <label>Karte <select id="f-karte"><option value="">alle</option>{"".join(f'<option value="{nr}">#{nr} {E(name)}</option>' for nr, name, _, _ in karten)}</select></label>
+  <label>Quelle <select id="f-quelle"><option value="">alle</option><option value="ebay">eBay (alle)</option>
+    <option value="ebay.de">eBay.de</option><option value="ebay.ch">eBay.ch</option><option value="fanatics">Fanatics</option></select></label>
+  <label>Art <select id="f-art"><option value="">alle</option><option value="sofort">Sofortkauf</option><option value="auktion">Auktion</option></select></label>
+  <label>bis <input id="f-prozent" type="number" min="0" step="5" placeholder="%" style="width:64px"> %</label>
+  <label class="suche">Suche <input id="f-text" type="search" placeholder="z. B. venomoth, cert, verkäufer"></label>
+  <button id="f-reset" type="button">Zurücksetzen</button>
+  <span id="f-info" class="leise"></span>
+</div>
+<p class="leise" style="margin-top:4px">Filter gilt für Angebote, Sets &amp; Lots und gemeldete Angebote.</p>
 <p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.
 eBay-Preise inkl. Versand. Fanatics: Karte liegt im Vault – Kartengebühr (2,9 %), Auslieferung (ca. 3 % des Werts + FedEx)
 und ggf. Einfuhrabgaben kommen dazu und sind bei jedem Angebot vermerkt, aber nicht im % eingerechnet.</p>
@@ -365,7 +398,8 @@ PSA-9-Vergleichswerte der im Titel erkannten Karten – bei anderen Noten nur zu
 <div class="tabelle">{uebersicht}</div>
 
 <h2 id="verlauf">Verlauf je Karte (letzte 180 Tage)</h2>
-<p class="leise">Punkte = einzelne PSA-9-Verkäufe (bezahlter Preis), Linien = tägliche Werte. Maus/Finger auf einen Punkt für Details.</p>
+<p class="leise">Punkte = einzelne PSA-9-Verkäufe (bezahlter Preis), Linien = tägliche Werte. Maus über einen Punkt für Details,
+Klick öffnet den Verkauf in einem neuen Tab.</p>
 {legende()}
 <div class="karten">{"".join(abschnitte)}</div>
 
@@ -400,6 +434,67 @@ PSA-9-Vergleichswerte der im Titel erkannten Karten – bei anderen Noten nur zu
     }});
   }}
   tick(); setInterval(tick, 60000);
+}})();
+
+// Diagramm: Tooltip beim Überfahren, Klick öffnet den Verkauf in neuem Tab
+(function () {{
+  var tip = document.createElement("div"); tip.id = "tip"; document.body.appendChild(tip);
+  function zeigen(e, el) {{
+    tip.textContent = el.getAttribute("data-tip"); tip.style.display = "block";
+    var x = e.clientX + 14, y = e.clientY + 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    if (x + w > window.innerWidth - 8) x = e.clientX - w - 14;
+    if (y + h > window.innerHeight - 8) y = e.clientY - h - 14;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }}
+  document.querySelectorAll(".diagramm .ziel").forEach(function (el) {{
+    el.addEventListener("mouseenter", function (e) {{ zeigen(e, el); }});
+    el.addEventListener("mousemove", function (e) {{ zeigen(e, el); }});
+    el.addEventListener("mouseleave", function () {{ tip.style.display = "none"; }});
+    el.addEventListener("click", function () {{
+      var l = el.getAttribute("data-link");
+      if (l) window.open(l, "_blank", "noopener");
+    }});
+  }});
+}})();
+
+// Filter für Angebote, Sets & Lots und gemeldete Angebote
+(function () {{
+  var f = {{karte: document.getElementById("f-karte"), quelle: document.getElementById("f-quelle"),
+           art: document.getElementById("f-art"), prozent: document.getElementById("f-prozent"),
+           text: document.getElementById("f-text")}};
+  if (!f.karte) return;
+  var zeilen = Array.prototype.slice.call(document.querySelectorAll("#angebote ~ .tabelle tbody tr[data-nr]"));
+  function anwenden() {{
+    var k = f.karte.value, q = f.quelle.value, a = f.art.value, p = parseFloat(f.prozent.value),
+        t = f.text.value.trim().toLowerCase(), sichtbar = 0, gesamt = 0;
+    zeilen.forEach(function (tr) {{
+      if (tr.getAttribute("data-ende") && new Date(tr.getAttribute("data-ende")) < new Date()) return;
+      gesamt++;
+      var ok = true;
+      if (k && (" " + tr.getAttribute("data-nr") + " ").indexOf(" " + k + " ") < 0) ok = false;
+      var qu = tr.getAttribute("data-quelle") || "";
+      if (q === "ebay" && qu.indexOf("ebay") < 0) ok = false;
+      if (q && q !== "ebay" && qu.indexOf(q) < 0) ok = false;
+      if (a && tr.getAttribute("data-art") && tr.getAttribute("data-art") !== a) ok = false;
+      if (!isNaN(p) && tr.hasAttribute("data-prozent") && parseFloat(tr.getAttribute("data-prozent")) > p) ok = false;
+      if (t && tr.textContent.toLowerCase().indexOf(t) < 0) ok = false;
+      tr.style.display = ok ? "" : "none";
+      if (ok) sichtbar++;
+    }});
+    f.info = document.getElementById("f-info");
+    f.info.textContent = (k || q || a || !isNaN(p) || t) ? sichtbar + " von " + gesamt + " Zeilen" : "";
+    try {{ localStorage.setItem("jungle-filter", JSON.stringify({{k: k, q: q, a: a, p: f.prozent.value, t: f.text.value}})); }} catch (e) {{}}
+  }}
+  try {{
+    var g = JSON.parse(localStorage.getItem("jungle-filter") || "{{}}");
+    f.karte.value = g.k || ""; f.quelle.value = g.q || ""; f.art.value = g.a || ""; f.prozent.value = g.p || ""; f.text.value = g.t || "";
+  }} catch (e) {{}}
+  ["karte", "quelle", "art"].forEach(function (n) {{ f[n].addEventListener("change", anwenden); }});
+  ["prozent", "text"].forEach(function (n) {{ f[n].addEventListener("input", anwenden); }});
+  document.getElementById("f-reset").addEventListener("click", function () {{
+    f.karte.value = f.quelle.value = f.art.value = f.prozent.value = f.text.value = ""; anwenden();
+  }});
+  anwenden();
 }})();
 </script>
 </body></html>"""
