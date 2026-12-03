@@ -115,7 +115,7 @@ def prozent_klasse(p):
 
 
 def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, verlauf,
-          stand, vergleich_text, fanatics_stand=None):
+          stand, vergleich_text, fanatics_stand=None, sets_angebote=(), sets_verkauft=()):
     """karten: [(nr, name, pokeinvest_url, pricecharting_url)], preise/pc_werte/verkaeufe/verlauf: CSV-Zeilen."""
     ziel.mkdir(parents=True, exist_ok=True)
     je_karte_verk = {}
@@ -164,6 +164,13 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 e = None
         return e
 
+    def weitere(a):
+        if not a.get("weitere"):
+            return ""
+        teile = " · ".join(f'<a href="{E(x["link"])}" target="_blank" rel="noopener">{E(x["quelle"])} '
+                           f'{geld(x.get("gesamt_usd"))}</a>' for x in a["weitere"])
+        return f'<div class="leise">Auch: {teile} <span title="{E(a.get("gleich_grund", ""))}">ⓘ</span></div>'
+
     def zeile(a, auktion=False):
         e = ende_wert(a)
         ende = e.strftime("%d.%m. %H:%M") if e else ""
@@ -176,10 +183,10 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         spalte_art = (f'<td class="r">{ende}<br><span class="leise">{rest}</span></td>' if auktion
                       else f'<td>{E(a["typ"])}</td>')
         return (f'<tr class="{klasse}"><td class="r"><b>{a["prozent"]:.0f} %</b></td>'
-                f'<td>{E(a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
+                f'<td>{E(a.get("quellen") or a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
                 f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
                 f'<td>{E(a.get("vergleich_text") or "")}</td>{spalte_art}'
-                f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a></td></tr>')
+                f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a>{weitere(a)}</td></tr>')
 
     mit_wert = [a for a in angebote if a.get("prozent") is not None]
     sofort = [a for a in mit_wert if not a.get("auktion") and a["prozent"] <= 130]
@@ -196,6 +203,41 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         + ((kopf.format(preis="Aktuelles Gebot", r=" class='r'", art="Endet") + "".join(zeile(a, True) for a in auktionen)
             + "</tbody></table>") if auktionen else '<p class="leise">Zurzeit keine laufenden Auktionen.</p>'))
     fan_txt = f" · Fanatics-Angebote Stand {E(fanatics_stand)}" if fanatics_stand else ""
+
+    # ---- Sets & Lots
+    def set_zeile(a):
+        e = ende_wert(a)
+        art = E(a.get("typ", ""))
+        if a.get("auktion") and e:
+            art = f'Auktion, endet {e.strftime("%d.%m. %H:%M")}'
+        p = f'{a["prozent"]:.0f} %' if a.get("prozent") else "—"
+        return (f'<tr><td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b></td>'
+                f'<td>{E(a.get("karten_text", ""))}</td><td>{E(", ".join(a.get("grades") or []))}</td>'
+                f'<td class="r">{p}</td><td>{E(a.get("vergleich_text") or "")}</td><td>{art}</td>'
+                f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:90])}</a>{weitere(a)}</td></tr>')
+    namen = {nr: name for nr, name, _, _ in karten}
+
+    def karten_txt(z):
+        nrn = [int(x) for x in (z.get("Karten") or "").split(",") if x.strip().isdigit()]
+        if z.get("Komplett") == "ja" or len(nrn) == len(karten):
+            return "komplettes Holo-Set (16)"
+        return (f"{len(nrn)} Karten: " + ", ".join(f"#{n} {namen.get(n, '')}" for n in sorted(nrn))) if nrn else "—"
+    sv = sorted(sets_verkauft, key=lambda z: z["Verkaufsdatum"], reverse=True)[:60]
+    sets_html = (
+        "<h3>Aktuelle Angebote</h3>"
+        + (("<table><thead><tr><th>Quelle</th><th class='r'>Preis</th><th>Karten</th><th>Noten</th>"
+            "<th class='r'>% der Summe</th><th>Vergleich</th><th>Art</th><th>Angebot</th></tr></thead><tbody>"
+            + "".join(set_zeile(a) for a in sets_angebote) + "</tbody></table>") if sets_angebote
+           else '<p class="leise">Zurzeit keine Sets/Lots gefunden.</p>')
+        + "<h3 style='margin-top:18px'>Verkaufte Sets/Lots</h3>"
+        + (("<table><thead><tr><th>Datum</th><th class='r'>Preis</th><th>Karten</th><th>Noten</th><th>Art</th>"
+            "<th>Quelle</th><th>Titel</th></tr></thead><tbody>"
+            + "".join(f'<tr><td>{datum_de(z["Verkaufsdatum"])}</td><td class="r">{geld(z["Preis_USD"])}</td>'
+                      f'<td>{E(karten_txt(z))}</td><td>{E(z.get("Grades", ""))}</td>'
+                      f'<td>{"Best Offer" if z.get("Best_Offer") == "ja" else ""}</td><td>{E(z.get("Quelle", ""))}</td>'
+                      f'<td><a href="{E(z.get("Link", ""))}" target="_blank" rel="noopener">{E(z.get("Titel", "")[:90])}</a></td></tr>'
+                      for z in sv) + "</tbody></table>") if sv
+           else '<p class="leise">Noch keine verkauften Sets/Lots erfasst.</p>'))
 
     # ---- Verlauf gemeldeter Angebote
     vz = []
@@ -253,11 +295,16 @@ tr.gut td{{background:var(--gut)}} tr.ok td{{background:var(--ok)}}
 </style></head><body><main>
 <h1>Jungle 1st Edition Holo – Preise & Angebote</h1>
 <p class="leise">Stand {E(stand)} · PSA 9 · Vergleichswert: {E(vergleich_text)}{fan_txt}</p>
-<nav><a href="#angebote">Angebote</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
+<nav><a href="#angebote">Angebote</a><a href="#sets">Sets &amp; Lots</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
 
 <h2 id="angebote">Aktuelle Angebote</h2>
 <p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.</p>
 <div class="tabelle">{angebote_html}</div>
+
+<h2 id="sets">Sets &amp; Lots</h2>
+<p class="leise">Mehrere Jungle-1st-Edition-Holos in PSA (jede Note) oder komplette Holo-Sets. Vergleich = Summe der
+PSA-9-Vergleichswerte der im Titel erkannten Karten – bei anderen Noten nur zur Orientierung. Titel genau prüfen.</p>
+<div class="tabelle">{sets_html}</div>
 
 <h2 id="uebersicht">Übersicht</h2>
 <div class="tabelle">{uebersicht}</div>

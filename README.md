@@ -13,6 +13,13 @@ Läuft automatisch in der Cloud (GitHub Actions), dein PC muss nicht an sein.
 
 **Webseite (für dich und deinen Bruder):** https://jonasegger.github.io/jungle-preise/ – aktuelle Angebote, Preisübersicht, Verlauf aller PSA-9-Verkäufe je Karte und alle gemeldeten Angebote. Wird bei jedem Lauf aktualisiert.
 
+**Sets & Lots:** Angebote und Verkäufe mit mehreren Jungle-1st-Edition-Holos in PSA (jede Note) oder kompletten
+Holo-Sets werden erkannt und getrennt gezeigt (Webseite „Sets & Lots“, Issue, `daten/sets_verkauft.csv`).
+Vergleich = Summe der PSA-9-Vergleichswerte der erkannten Karten.
+
+**Gleiche Angebote** auf mehreren Plattformen (gleiche PSA-Cert-Nr. oder gleiche Karte zum gleichen Sofortkaufpreis)
+werden zu einem Eintrag zusammengefasst – der günstigste oben, die anderen als „Auch: …“.
+
 **Ergebnisse**
 - **Neue Angebote unter dem Vergleichswert** → auf der Webseite und als Issue (Archiv). Jedes Angebot wird nur einmal gemeldet. Es werden keine E-Mails verschickt.
 - **Zusammenfassung** jedes Laufs: Reiter **Actions** → Lauf anklicken → Preise und Angebote als Tabelle.

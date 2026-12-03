@@ -71,7 +71,7 @@ FANATICS_MAX_SEITEN = 4         # je 50 Angebote pro Abfrage (2 ReefAPI-Credits 
 # Neue Verkäufe (alle 16 Karten, PSA 9) – beide Dienste im Gratis-Plan:
 #   CompsAPI:     eBay-Verkäufe am selben Tag, mit echtem Best-Offer-Preis (100 Anfragen/Monat)
 #   The Card API: Fanatics Collect, Goldin u. a., ca. 1 Tag Verzögerung (2.000 Zeilen/Tag)
-VERKAEUFE_SUCHE = "jungle 1st edition holo psa 9"
+VERKAEUFE_SUCHE = "jungle 1st edition holo psa"   # alle Noten (Einzelkarten: nur PSA 9; Sets: alle)
 COMPS_AKTIV = True
 COMPS_TAGE = 4                  # täglich die letzten 4 Tage abfragen (überbrückt ausgefallene Läufe)
 COMPS_START_TAGE = 120          # beim allerersten Lauf: so weit zurück auffüllen
@@ -80,6 +80,9 @@ COMPS_MAX_TAG = 4               # höchstens so viele Anfragen pro Tag
 CARDAPI_AKTIV = True
 CARDAPI_TAGE = 7
 CARDAPI_START_TAGE = 120
+# Sets & Lots: mehrere Jungle-1st-Edition-Holos in PSA (jede Note), komplette Holo-Sets oder Teile davon
+SETS_AKTIV = True
+SETS_EBAY_SUCHEN = ("jungle 1st edition holo psa lot", "jungle 1st edition holo psa set")
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
 
@@ -135,6 +138,9 @@ COMPS_URL = "https://api.compsapi.com/v1/sold"
 COMPS_ZAEHLER = DATEN / "compsapi_anfragen.json"     # mitgezählte CompsAPI-Anfragen
 CARDAPI_URL = "https://www.thecardapi.com/api/v1/market/sales"
 CARDAPI_STAND = DATEN / "cardapi_stand.txt"          # Tag des letzten erfolgreichen Abrufs
+SETS_CSV = DATEN / "sets_verkauft.csv"               # verkaufte Sets/Lots
+SET_SPALTEN = ["Verkaufsdatum", "Quelle", "Preis_USD", "Best_Offer", "Karten", "Komplett", "Grades",
+               "Titel", "Link", "ID", "Erfasst_am"]
 VERKAUF_AUSSCHLUSS = ["signed", "autograph", "auto ", "/dna", "dna auto", "qualifier", " oc", "(oc)", "mc)", "(st)"]
 PC_BASIS = "https://www.pricecharting.com"
 PC_CSV = DATEN / "pricecharting.csv"
@@ -573,11 +579,12 @@ def comps_lauf(tag):
         print("CompsAPI: Secret COMPSAPI_KEY fehlt -> übersprungen.")
         return
     z = comps_zaehler()
-    erster = z["gesamt"] == 0
+    erster = z["gesamt"] == 0 or (SETS_AKTIV and not SETS_CSV.exists())
     tage = COMPS_START_TAGE if erster else COMPS_TAGE
     max_seiten = 3 if erster else 2
     alle = pc_csv_lesen(PC_VERKAEUFE_CSV)
     bekannte = {x["ID"] for x in alle}
+    sets = SetSammler()
     neu, gelesen = [], 0
     for seite in range(1, max_seiten + 1):
         if z["anzahl"] >= COMPS_MAX_MONAT or z["heute"] >= COMPS_MAX_TAG:
@@ -589,8 +596,7 @@ def comps_lauf(tag):
         DATEN.mkdir(exist_ok=True)
         COMPS_ZAEHLER.write_text(json.dumps(z, indent=1) + "\n", encoding="utf-8")   # vor der Anfrage zählen
         r = requests.get(COMPS_URL, headers={"Authorization": f"Bearer {key}"}, timeout=90, params={
-            "q": VERKAEUFE_SUCHE, "days": tage, "best_offer": 1, "cards": 1, "grader": "PSA", "grade": 9,
-            "size": 240, "page": seite})
+            "q": VERKAEUFE_SUCHE, "days": tage, "best_offer": 1, "cards": 1, "size": 240, "page": seite})
         if r.status_code == 429:
             print(f"CompsAPI: Limit erreicht (HTTP 429: {r.text[:150]}) -> Stopp.")
             break
@@ -605,9 +611,13 @@ def comps_lauf(tag):
             karte = verkauf_karte(titel, c.get("card_number"), c.get("grader"), c.get("grade"),
                                   c.get("language"), c.get("first_edition"))
             preis, datum = it.get("price"), (it.get("last_sold") or it.get("ended_at") or "")[:10]
-            if not karte or not isinstance(preis, (int, float)) or preis <= 0 or len(datum) != 10:
+            if not isinstance(preis, (int, float)) or preis <= 0 or len(datum) != 10:
                 continue
             vid = f"ebay-{it.get('item_id')}"
+            if not karte:
+                sets.pruefen(titel, datum, "eBay", preis, "ja" if it.get("best_offer") else "",
+                             (it.get("url") or "").split("?")[0], vid, tag)
+                continue
             if vid in bekannte or doppelt(karte[0], datum, preis, "eBay", alle):
                 continue
             bekannte.add(vid)
@@ -618,6 +628,7 @@ def comps_lauf(tag):
             break
     print(f"CompsAPI: {gelesen} Verkäufe ({tage} Tage) gelesen. Anfragen diesen Monat: {z['anzahl']}/{COMPS_MAX_MONAT}.")
     verkaeufe_speichern(neu, "CompsAPI")
+    sets.speichern("CompsAPI")
 
 
 def cardapi_lauf(tag):
@@ -627,14 +638,15 @@ def cardapi_lauf(tag):
     if not key:
         print("The Card API: Secret CARDAPI_KEY fehlt -> übersprungen.")
         return
-    erster = not CARDAPI_STAND.exists()
+    erster = not CARDAPI_STAND.exists() or (SETS_AKTIV and not SETS_CSV.exists())
     ab = (dt.date.fromisoformat(tag) - dt.timedelta(days=CARDAPI_START_TAGE if erster else CARDAPI_TAGE)).isoformat()
     alle = pc_csv_lesen(PC_VERKAEUFE_CSV)
     bekannte = {x["ID"] for x in alle}
+    sets = SetSammler()
     neu, gelesen = [], 0
     for seite in range(1, 4):
         r = requests.get(CARDAPI_URL, headers={"x-market-api-key": key}, timeout=90,
-                         params={"q": VERKAEUFE_SUCHE.replace(" psa 9", " PSA 9"), "date_from": ab,
+                         params={"q": VERKAEUFE_SUCHE.replace(" psa", " PSA"), "date_from": ab,
                                  "limit": 200, "page": seite})
         if r.status_code != 200:
             raise RuntimeError(f"The Card API HTTP {r.status_code}: {r.text[:200]}")
@@ -648,11 +660,14 @@ def cardapi_lauf(tag):
                 continue
             karte = verkauf_karte(titel, x.get("card_number"), x.get("grading_company") or x.get("grader"),
                                   x.get("grade"))
-            if not karte:
-                continue
             plattform = x.get("platform") or "?"
             rid = str(x.get("id") or "")
             vid = f"ebay-{rid}" if plattform == "eBay" and rid.isdigit() else f"cardapi-{rid}"
+            if not karte:
+                typ = (x.get("listing_type") or "").lower().replace("_", "")
+                sets.pruefen(titel, datum, plattform, preis, "ja" if typ == "bestoffer" else "",
+                             x.get("listing_url") or "", vid, tag)
+                continue
             if vid in bekannte or doppelt(karte[0], datum, preis, plattform, alle):
                 continue
             bekannte.add(vid)
@@ -669,6 +684,172 @@ def cardapi_lauf(tag):
     CARDAPI_STAND.write_text(tag + "\n", encoding="utf-8")
     print(f"The Card API: {gelesen} Verkäufe seit {ab} gelesen.")
     verkaeufe_speichern(neu, "The Card API")
+    sets.speichern("The Card API")
+
+
+# ------------------------------------------------------------------ Sets & Lots
+SET_WOERTER = ("lot", "set", "bundle", "collection", "holos", "complete", "sammlung", "konvolut")
+KOMPLETT_MUSTER = (r"complete\s+(?:1st\s+edition\s+)?(?:jungle\s+)?holo\s+set", r"complete\s+set",
+                   r"full\s+(?:holo\s+)?set", r"\ball\s+16\b", r"\b16\s*/\s*16\b", r"\b16\s+holos?\b",
+                   r"set\s+of\s+16", r"\b1\s*-\s*16\b", r"master\s+set")
+
+
+def set_erkennen(titel, grader=None):
+    """Set/Lot aus mehreren Jungle-1st-Edition-Holos in PSA? -> {"karten": [nr...], "komplett", "grades"} oder None"""
+    t = f" {titel.lower()} "
+    if "jungle" not in t or not re.search(r"\b(1st|first)\b", t):
+        return None
+    if "psa" not in t and str(grader or "").upper() != "PSA":
+        return None
+    if any(w in t for w in TITEL_AUSSCHLUSS if w not in ("lot", "binder")):
+        return None
+    if any(w in t for w in ("non-holo", "non holo", "nonholo", "raw", "ungraded")):
+        return None
+    karten = [nr for nr, name, _ in KARTEN if re.search(name_muster(name), t)]
+    komplett = any(re.search(m, t) for m in KOMPLETT_MUSTER) and "holo" in t
+    ist_set = len(karten) >= 2 or komplett or (
+        "holo" in t and any(re.search(rf"\b{w}\b", t) for w in SET_WOERTER) and len(karten) != 1)
+    if not ist_set:
+        return None
+    if komplett and len(karten) < 2:
+        karten = [nr for nr, _, _ in KARTEN]
+    grades = sorted(set(re.findall(r"psa\s*(?:gem\s*mint\s*|mint\s*|nm-mt\s*)?(\d{1,2}(?:\.5)?)\b", t)),
+                    key=lambda g: float(g))
+    for von, bis in re.findall(r"psa\s*(\d{1,2})\s*(?:-|to|–)\s*(\d{1,2})\b", t):
+        grades += [von, bis]
+    grades = sorted({g for g in grades if 1 <= float(g) <= 10}, key=float)
+    return {"karten": karten, "komplett": komplett, "grades": grades}
+
+
+def set_karten_text(karten, komplett=False):
+    if komplett or len(karten) == len(KARTEN):
+        return "komplettes Holo-Set (16)"
+    if not karten:
+        return "Karten nicht im Titel"
+    namen = {nr: name for nr, name, _ in KARTEN}
+    return f"{len(karten)} Karten: " + ", ".join(f"#{nr} {namen[nr]}" for nr in sorted(karten))
+
+
+def set_referenz(karten, grades):
+    """Summe der PSA-9-Vergleichswerte der erkannten Karten (nur Orientierung, wenn nicht alles PSA 9)."""
+    if not karten:
+        return None, ""
+    letzte_x = letzte_x_laden()
+    mediane = mediane_laden()
+    summe, fehlt = 0.0, 0
+    for nr in karten:
+        w = (letzte_x.get((nr, "PSA 9")) or (None,))[0] or (mediane.get((nr, "PSA 9")) or (None,))[0]
+        if w:
+            summe += w
+        else:
+            fehlt += 1
+    if not summe:
+        return None, ""
+    txt = f"Summe PSA-9-Vergleich {geld(summe)}"
+    if fehlt:
+        txt += f" ({fehlt} Karte(n) ohne Wert)"
+    if grades and set(grades) != {"9"}:
+        txt += " · gemischte Noten – nur Orientierung"
+    return summe, txt
+
+
+class SetSammler:
+    """Sammelt verkaufte Sets/Lots aus einem Abruf und speichert neue in daten/sets_verkauft.csv."""
+    def __init__(self):
+        self.alt = pc_csv_lesen(SETS_CSV)
+        self.ids = {z["ID"] for z in self.alt}
+        self.neu = []
+
+    def pruefen(self, titel, datum, quelle, preis, bo, link, vid, tag):
+        if not SETS_AKTIV:
+            return
+        s_ = set_erkennen(titel)
+        if not s_ or vid in self.ids:
+            return
+        for z in self.alt:     # dasselbe Set aus einer anderen Quelle?
+            if (abs(float(z["Preis_USD"] or 0) - preis) <= max(1.0, preis * 0.01)
+                    and abs((dt.date.fromisoformat(z["Verkaufsdatum"]) - dt.date.fromisoformat(datum)).days) <= 1):
+                return
+        self.ids.add(vid)
+        zeile = [datum, quelle, f"{preis:.2f}", bo, ",".join(map(str, s_["karten"])),
+                 "ja" if s_["komplett"] else "", ", ".join(s_["grades"]), titel, link, vid, tag]
+        self.neu.append(zeile)
+        self.alt.append(dict(zip(SET_SPALTEN, zeile)))
+
+    def speichern(self, name):
+        if not SETS_AKTIV:
+            return
+        self.neu.sort(key=lambda z: z[0])
+        DATEN.mkdir(exist_ok=True)
+        if not SETS_CSV.exists():
+            pc_csv_anhaengen(SETS_CSV, SET_SPALTEN, [])
+        pc_csv_anhaengen(SETS_CSV, SET_SPALTEN, self.neu)
+        for z in self.neu:
+            print(f"  SET {z[0]}  {geld(z[2]):>11}  {z[1]:<16} {z[7][:80]}")
+        print(f"{name}: {len(self.neu)} neue Sets/Lots gespeichert.")
+
+
+def set_angebot(a, s_):
+    """Angebots-Dict (eBay/Fanatics) zu einem Set-Angebot erweitern."""
+    ref, ref_txt = set_referenz(s_["karten"], s_["grades"])
+    a.update({"set": True, "karten": s_["karten"], "komplett": s_["komplett"], "grades": s_["grades"],
+              "karten_text": set_karten_text(s_["karten"], s_["komplett"]), "nr": 0, "name": "Set",
+              "grade": "PSA " + "/".join(s_["grades"]) if s_["grades"] else "PSA",
+              "vergleich": ref, "vergleich_text": ref_txt,
+              "prozent": (a["gesamt_usd"] / ref * 100) if (ref and a.get("gesamt_usd")) else None})
+    return a
+
+
+# ------------------------------------------------------------------ Gleiche Angebote zusammenfassen
+def cert_aus(a):
+    c = str(a.get("cert") or "")
+    if not c:
+        m = re.search(r"(?:cert(?:ificate)?\s*#?\s*:?\s*)?\b(\d{8,10})\b", a.get("titel", ""), re.I)
+        c = m.group(1) if m else ""
+    return c
+
+
+def zusammenfassen(angebote):
+    """Dasselbe Angebot mehrfach (gleicher Link) oder auf mehreren Plattformen (gleiche PSA-Cert-Nr.,
+    oder gleiche Karte + Grade + gleicher Sofortkaufpreis) -> ein Eintrag, günstigster zuerst, mit allen Links."""
+    eindeutig, links = [], set()
+    for a in angebote:
+        l = (a.get("link") or "").split("?")[0]
+        if l and l in links:
+            continue
+        links.add(l)
+        eindeutig.append(a)
+    eindeutig.sort(key=lambda a: (a.get("gesamt_usd") is None, a.get("gesamt_usd") or 0))
+    gruppen = []
+    for a in eindeutig:
+        c = cert_aus(a)
+        treffer = None
+        for g in gruppen:
+            h = g[0]
+            if c and c == cert_aus(h):
+                treffer, g_art = g, "gleiche PSA-Cert-Nr."
+                break
+            if (not a.get("auktion") and not h.get("auktion") and a["quelle"] != h["quelle"]
+                    and a.get("nr") == h.get("nr") and a.get("grade") == h.get("grade") and a.get("nr")
+                    and a.get("gesamt_usd") and h.get("gesamt_usd")
+                    and abs(a["gesamt_usd"] - h["gesamt_usd"]) <= max(1.0, h["gesamt_usd"] * 0.005)
+                    and not (cert_aus(h) and c)):
+                treffer, g_art = g, "gleicher Preis – vermutlich dasselbe Angebot"
+                break
+        if treffer:
+            treffer.append(a)
+            treffer[0].setdefault("gleich_grund", g_art)
+        else:
+            gruppen.append([a])
+    ergebnis = []
+    for g in gruppen:
+        h = g[0]
+        if len(g) > 1:
+            h["weitere"] = [{"quelle": x["quelle"], "gesamt_usd": x.get("gesamt_usd"), "link": x["link"],
+                             "typ": x.get("typ", "")} for x in g[1:]]
+            h["quellen"] = " + ".join(dict.fromkeys([h["quelle"]] + [x["quelle"] for x in g[1:]]))
+        ergebnis.append(h)
+    return ergebnis
 
 
 def pc_letzte_verkaeufe(nr, anzahl=3):
@@ -920,21 +1101,27 @@ def fanatics_angebote(mediane):
     if not (FANATICS_AKTIV and key):
         if FANATICS_AKTIV:
             print("\nFanatics Collect: kein ReefAPI-Key (Secret REEF_API_KEY) -> übersprungen.")
-        return [], []
+        return [], [], [], []
     if FANATICS_AUS_DATEI.exists():
         print(f"\nFanatics Collect: abgeschaltet (Gratis-Credits aufgebraucht, siehe daten/{FANATICS_AUS_DATEI.name}).")
-        return [], []
+        return [], [], []
     print(f"\nFanatics-Collect-Suche ... ({reef_credits_gelesen()} von {FANATICS_GRATIS_CREDITS} Gratis-Credits verbraucht)")
     try:
         rows = fanatics_suchen(key)
     except GratisCreditsAufgebraucht as e:
         fanatics_abschalten(str(e))
-        return [], []
+        return [], [], []
     except Exception as e:
-        return [], [f"Fanatics Collect: {e}"]
-    angebote = []
+        return [], [f"Fanatics Collect: {e}"], []
+    angebote, sets = [], []
     for row in rows:
         titel = row.get("title", "") + " " + (row.get("subtitle") or "")
+        s_ = set_erkennen(titel, row.get("grader")) if SETS_AKTIV else None
+        if s_:
+            a = fanatics_auswerten(row, None)
+            a["cert"] = row.get("cert")
+            sets.append(set_angebot(a, s_))
+            continue
         try:
             grade = float(row.get("grade"))
         except (TypeError, ValueError):
@@ -947,11 +1134,12 @@ def fanatics_angebote(mediane):
                     label = f"{grader} {g}"
                     median = (mediane.get((nr, label)) or (None,))[0]
                     a = fanatics_auswerten(row, median)
-                    a.update({"nr": nr, "name": name, "grade": label, "median": median})
+                    a.update({"nr": nr, "name": name, "grade": label, "median": median, "cert": row.get("cert")})
                     angebote.append(a)
             break
-    print(f"  {len(rows)} Jungle-1st-Angebote geladen, {len(angebote)} passen zu deinen Karten/Grades.")
-    return angebote, []
+    print(f"  {len(rows)} Jungle-1st-Angebote geladen, {len(angebote)} passen zu deinen Karten/Grades, "
+          f"{len(sets)} Sets/Lots.")
+    return angebote, [], sets
 
 
 def ebay_link(name, grader, grade, verkauft=False):
@@ -969,6 +1157,18 @@ def ebay_suchen(session, name, grader, grade):
     params = {"q": f"{name} jungle {grader} {grade}", "category_ids": EBAY_KATEGORIE,
               "filter": filt, "sort": "price", "limit": "100"}
     r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", params=params, timeout=30)
+    if r.status_code == 429:
+        raise RuntimeError("eBay-Tageslimit erreicht")
+    r.raise_for_status()
+    return r.json().get("itemSummaries") or []
+
+
+def ebay_suchen_text(session, q, graded=True):
+    filt = "buyingOptions:{FIXED_PRICE|AUCTION}" + (",conditionIds:{2750}" if graded else "")
+    if EBAY_LIEFERLAND:
+        filt += f",deliveryCountry:{EBAY_LIEFERLAND}"
+    r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", timeout=30, params={
+        "q": q, "category_ids": EBAY_KATEGORIE, "filter": filt, "sort": "price", "limit": "100"})
     if r.status_code == 429:
         raise RuntimeError("eBay-Tageslimit erreicht")
     r.raise_for_status()
@@ -1109,7 +1309,19 @@ def angebote_lauf():
         print("Angebote: noch keine Mediane vorhanden – zuerst die Preisabfrage laufen lassen.")
         return
     keys = ebay_keys()
-    angebote, fehler = [], []
+    angebote, fehler, sets = [], [], []
+    set_ids = set()
+
+    def set_pruefen(item, quelle="eBay"):
+        if not SETS_AKTIV:
+            return
+        key = item.get("itemId") or item.get("itemWebUrl")
+        if key in set_ids:
+            return
+        s_ = set_erkennen(item.get("title", ""))
+        if s_:
+            set_ids.add(key)
+            sets.append(set_angebot(angebot_auswerten(item, None), s_))
 
     if keys:
         try:
@@ -1138,6 +1350,16 @@ def angebote_lauf():
                             a = angebot_auswerten(it, median)
                             a.update({"nr": nr, "name": name, "grade": label, "median": median})
                             angebote.append(a)
+                        else:
+                            set_pruefen(it)
+                    time.sleep(0.3)
+            if SETS_AKTIV:
+                for q in SETS_EBAY_SUCHEN:
+                    try:
+                        for it in ebay_suchen_text(s, q, graded=False):
+                            set_pruefen(it)
+                    except Exception as e:
+                        fehler.append(f"eBay Sets '{q}': {e}")
                     time.sleep(0.3)
     else:
         print("eBay: keine Secrets EBAY_CLIENT_ID / EBAY_CLIENT_SECRET -> übersprungen.")
@@ -1146,16 +1368,26 @@ def angebote_lauf():
     if not FANATICS_AKTIV:
         pass
     elif fanatics_jetzt():
-        f_angebote, f_fehler = fanatics_angebote(mediane)
+        f_angebote, f_fehler, f_sets = fanatics_angebote(mediane)
         angebote += f_angebote
+        sets += f_sets
         fehler += f_fehler
         if not f_fehler and not FANATICS_AUS_DATEI.exists():
-            fanatics_speichern(f_angebote)
+            fanatics_speichern(f_angebote, f_sets)
     else:
         print("Fanatics Collect: nur im täglichen Lauf (07:17) -> diesmal übersprungen.")
 
     vergleich_setzen(angebote, mediane)
+    angebote = zusammenfassen(angebote)
     angebote.sort(key=lambda a: (a["prozent"] is None, a["prozent"] or 0))
+    if not any(a["quelle"] == "Fanatics" for a in sets):
+        sets += fanatics_laden(sets=True)[0]
+    sets = zusammenfassen(sets)
+    sets.sort(key=lambda a: (a.get("gesamt_usd") is None, a.get("gesamt_usd") or 0))
+    for a in sets:
+        print(f'  SET {a["quelle"]:<8} {geld(a.get("gesamt_usd")):>11}  {a["karten_text"][:60]:<60} | {a["titel"][:70]}')
+    if SETS_AKTIV:
+        print(f"{len(sets)} Set-/Lot-Angebote gefunden.")
     for a in angebote:
         if a["quelle"] == "Fanatics":
             p = "  —  " if a["prozent"] is None else f'{a["prozent"]:4.0f} %'
@@ -1168,38 +1400,40 @@ def angebote_lauf():
     BERICHT.mkdir(exist_ok=True)
     html_bericht(angebote, mediane, bool(keys) or bool(reef_key()))
     angebot_zusammenfassung(angebote, fehler)
-    melden(angebote)
+    melden(angebote, sets)
     # Webseite: in stündlichen Läufen ohne Fanatics die zuletzt gespeicherten Fanatics-Angebote zeigen
     if not any(a["quelle"] == "Fanatics" for a in angebote):
         fanatics_alt, fanatics_stand = fanatics_laden()
         vergleich_setzen(fanatics_alt, mediane)
     try:
-        webseite_erzeugen(sorted(angebote + fanatics_alt,
-                                 key=lambda a: (a["prozent"] is None, a["prozent"] or 0)),
+        webseite_erzeugen(sorted(zusammenfassen(angebote + fanatics_alt),
+                                 key=lambda a: (a["prozent"] is None, a["prozent"] or 0)), sets,
                           fanatics_stand or (jetzt().strftime("%d.%m.%Y %H:%M") if any(
                               a["quelle"] == "Fanatics" for a in angebote) else None))
     except Exception as e:
         print(f"Webseite fehlgeschlagen: {e}", file=sys.stderr)
 
 
-def fanatics_speichern(angebote):
-    daten = []
-    for a in angebote:
-        x = dict(a)
-        x["ende_dt"] = a["ende_dt"].isoformat() if a.get("ende_dt") else None
-        daten.append(x)
+def fanatics_speichern(angebote, sets=()):
+    def roh(liste):
+        daten = []
+        for a in liste:
+            x = dict(a)
+            x["ende_dt"] = a["ende_dt"].isoformat() if a.get("ende_dt") else None
+            daten.append(x)
+        return daten
     DATEN.mkdir(exist_ok=True)
-    FANATICS_CACHE.write_text(json.dumps({"stand": jetzt().strftime("%d.%m.%Y %H:%M"), "angebote": daten},
-                                         ensure_ascii=False), encoding="utf-8")
+    FANATICS_CACHE.write_text(json.dumps({"stand": jetzt().strftime("%d.%m.%Y %H:%M"), "angebote": roh(angebote),
+                                          "sets": roh(sets)}, ensure_ascii=False), encoding="utf-8")
 
 
-def fanatics_laden():
+def fanatics_laden(sets=False):
     try:
         d = json.loads(FANATICS_CACHE.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return [], None
     liste = []
-    for a in d.get("angebote", []):
+    for a in d.get("sets" if sets else "angebote", []):
         a["ende_dt"] = dt.datetime.fromisoformat(a["ende_dt"]) if a.get("ende_dt") else None
         if a.get("auktion") and a["ende_dt"] and a["ende_dt"] < jetzt():
             continue    # abgelaufene Auktionen nicht mehr zeigen
@@ -1207,13 +1441,14 @@ def fanatics_laden():
     return liste, d.get("stand")
 
 
-def webseite_erzeugen(angebote, fanatics_stand):
+def webseite_erzeugen(angebote, sets, fanatics_stand):
     import webseite
     karten = [(nr, name, f"{BASIS}/card/{kid}", pc_url(nr, name)) for nr, name, kid in KARTEN]
     vgl = vergleich_beschreibung()
     webseite.bauen(SITE, karten=karten, angebots_nrn={k[0] for k in angebots_karten()},
                    preise=csv_lesen(), pc_werte=pc_csv_lesen(PC_CSV), verkaeufe=pc_csv_lesen(PC_VERKAEUFE_CSV),
                    angebote=angebote, verlauf=pc_csv_lesen(VERLAUF_CSV),
+                   sets_angebote=sets, sets_verkauft=pc_csv_lesen(SETS_CSV),
                    stand=jetzt().strftime("%d.%m.%Y %H:%M"), vergleich_text=vgl, fanatics_stand=fanatics_stand)
     print(f"Webseite erzeugt: {SITE / 'index.html'}")
 
@@ -1233,7 +1468,7 @@ def angebot_zusammenfassung(angebote, fehler):
         text += ("| % | Quelle | Karte | Grade | Preis | Vergleichswert | Art |\n"
                  "|---:|---|---|---|---|---|---|\n")
         for a in zeigen[:40]:
-            text += (f'| **{a["prozent"]:.0f} %** | {a["quelle"]} | [#{a["nr"]} {md(a["name"])}]({a["link"]}) | '
+            text += (f'| **{a["prozent"]:.0f} %** | {a.get("quellen") or a["quelle"]} | [#{a["nr"]} {md(a["name"])}]({a["link"]}) | '
                      f'{a["grade"]} | {md(angebot_text(a))} | {md(a["vergleich_text"])} | {md(a["typ"])} |\n')
     else:
         text += "_Keine passenden Angebote unter dieser Grenze._\n"
@@ -1243,34 +1478,51 @@ def angebot_zusammenfassung(angebote, fehler):
     zusammenfassung(text)
 
 
-def melden(angebote):
-    """Neue günstige Angebote -> bericht/neue_angebote.md (daraus macht der Workflow ein Issue)."""
+def melden(angebote, sets=()):
+    """Neue günstige Angebote und neue Sets -> bericht/neue_angebote.md (daraus macht der Workflow ein Issue)."""
     gemeldet = []
     if GEMELDET_DATEI.exists():
         gemeldet = GEMELDET_DATEI.read_text(encoding="utf-8").splitlines()
     # ältere Einträge hatten die Form "link|preis" -> nur den Link vergleichen
     gemeldet = list(dict.fromkeys(z.split("|")[0] for z in gemeldet if z.strip()))
     schon = set(gemeldet)
-    neu = []
+    def alle_links(a):
+        return [x["link"].split("?")[0] for x in [a] + a.get("weitere", []) if x.get("link")]
+
+    neu, neue_sets = [], []
     for a in angebote:
         if not meldewuerdig(a):
             continue
-        # jedes Angebot nur einmal melden (auch wenn der Preis später sinkt)
-        kennung = a["link"].split("?")[0]
-        if kennung not in schon:
-            schon.add(kennung)
-            gemeldet.append(kennung)
+        # jedes Angebot nur einmal melden (auch wenn der Preis später sinkt); zusammengefasste: alle Links
+        ls = alle_links(a)
+        if not any(l in schon for l in ls):
             neu.append(a)
+        for l in ls:
+            if l not in schon:
+                schon.add(l)
+                gemeldet.append(l)
+    for a in sets:
+        if a.get("auktion") and not meldewuerdig({**a, "prozent": 0}):
+            continue    # Set-Auktionen erst kurz vor Ende
+        ls = alle_links(a)
+        if ls and not any(l in schon for l in ls):
+            neue_sets.append(a)
+        for l in ls:
+            if l not in schon:
+                schon.add(l)
+                gemeldet.append(l)
     if ISSUE_DATEI.exists():
         ISSUE_DATEI.unlink()
-    if not neu:
+    if not neu and not neue_sets:
         print("Keine neuen Angebote zum Melden.")
+        DATEN.mkdir(exist_ok=True)
+        GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
         return
     grenze = (f"unter dem Vergleichswert ({vergleich_beschreibung()})" if MELDEN_UNTER_PROZENT == 100
               else f"unter {MELDEN_UNTER_PROZENT} % des Vergleichswerts ({vergleich_beschreibung()})")
     anzahl = "1 neues Angebot" if len(neu) == 1 else f"{len(neu)} neue Angebote"
     text = (f"{anzahl} {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
-            f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n")
+            f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n") if neu else ""
     pc_werte = pc_werte_laden()
     for a in neu:
         grader, grade = a["grade"].split(" ", 1)
@@ -1281,8 +1533,21 @@ def melden(angebote):
                  f'{angebot_text(a)} · Vergleich: {a["vergleich_text"]} · Median {geld(a["median"])}{pc_txt} · {a["typ"]}\n'
                  f'  [{md(a["titel"])}]({a["link"]})\n'
                  + (f'  Letzte PSA-9-Verkäufe: {md(letzte)}\n' if letzte else "")
+                 + "".join(f'  Auch bei {x["quelle"]}: [{geld(x["gesamt_usd"])}]({x["link"]})'
+                           f' ({a.get("gleich_grund", "")})\n' for x in a.get("weitere", []))
                  + f'  Prüfen: [eBay verkauft]({ebay_link(a["name"], grader, grade, True)}) · '
                    f'[PriceCharting]({pc_url(a["nr"], a["name"])})\n')
+    if neue_sets:
+        text += (f"\n## {len(neue_sets)} neue{'s' if len(neue_sets) == 1 else ''} Set/Lot-Angebot"
+                 f"{'' if len(neue_sets) == 1 else 'e'} (Jungle 1st Edition Holo, PSA)\n\n")
+        for a in neue_sets:
+            p = f' · **{a["prozent"]:.0f} %** der Summe' if a.get("prozent") else ""
+            text += (f'- {a["quelle"]} · **{geld(a.get("gesamt_usd"))}** · {a["karten_text"]}'
+                     f'{" · Noten " + ", ".join(a["grades"]) if a.get("grades") else ""}{p} · {a["typ"]}\n'
+                     f'  [{md(a["titel"])}]({a["link"]})\n'
+                     + (f'  {md(a["vergleich_text"])}\n' if a.get("vergleich_text") else "")
+                     + "".join(f'  Auch bei {x["quelle"]}: [{geld(x["gesamt_usd"])}]({x["link"]})\n'
+                               for x in a.get("weitere", [])))
     text += ("\nTitel wurden automatisch gefiltert – vor dem Kauf Bilder, Kartennummer, "
              "1st-Edition-Symbol und PSA-Zertifikat prüfen.\n")
     BERICHT.mkdir(exist_ok=True)
@@ -1293,7 +1558,7 @@ def melden(angebote):
          a["titel"], a["link"]] for a in neu])
     DATEN.mkdir(exist_ok=True)
     GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
-    print(f"{len(neu)} neue Angebote -> Issue.")
+    print(f"{len(neu)} neue Angebote, {len(neue_sets)} neue Sets -> Issue.")
 
 
 def html_bericht(angebote, mediane, mit_api):
@@ -1312,7 +1577,7 @@ def html_bericht(angebote, mediane, mit_api):
         prozent = "—" if a["prozent"] is None else f'{a["prozent"]:.0f} %'
         median = e(a.get("vergleich_text") or "—")
         zeilen.append(
-            f'<tr class="{farbe(a["prozent"])}"><td class="r">{prozent}</td><td>{e(a["quelle"])}</td>'
+            f'<tr class="{farbe(a["prozent"])}"><td class="r">{prozent}</td><td>{e(a.get("quellen") or a["quelle"])}</td>'
             f'<td>#{a["nr"]} {e(a["name"])}</td><td>{e(a["grade"])}</td>'
             f'<td class="r">{a["preis"]:,.2f}</td><td class="r">{versand}</td>'
             f'<td class="r"><b>{a["gesamt"]:,.2f} {e(a["waehrung"])}</b></td><td class="r">{median}</td>'
