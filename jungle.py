@@ -638,7 +638,8 @@ def cardapi_lauf(tag):
     if not key:
         print("The Card API: Secret CARDAPI_KEY fehlt -> übersprungen.")
         return
-    erster = not CARDAPI_STAND.exists() or (SETS_AKTIV and not SETS_CSV.exists())
+    stand_txt = CARDAPI_STAND.read_text(encoding="utf-8") if CARDAPI_STAND.exists() else ""
+    erster = not stand_txt or (SETS_AKTIV and "sets" not in stand_txt)
     ab = (dt.date.fromisoformat(tag) - dt.timedelta(days=CARDAPI_START_TAGE if erster else CARDAPI_TAGE)).isoformat()
     alle = pc_csv_lesen(PC_VERKAEUFE_CSV)
     bekannte = {x["ID"] for x in alle}
@@ -681,7 +682,7 @@ def cardapi_lauf(tag):
         if not (pg.get("has_more") or pg.get("next_cursor") or pg.get("next_page")) or len(rows) < 200:
             break
     DATEN.mkdir(exist_ok=True)
-    CARDAPI_STAND.write_text(tag + "\n", encoding="utf-8")
+    CARDAPI_STAND.write_text(tag + (" sets" if SETS_AKTIV else "") + "\n", encoding="utf-8")
     print(f"The Card API: {gelesen} Verkäufe seit {ab} gelesen.")
     verkaeufe_speichern(neu, "The Card API")
     sets.speichern("The Card API")
@@ -1356,8 +1357,14 @@ def angebote_lauf():
             if SETS_AKTIV:
                 for q in SETS_EBAY_SUCHEN:
                     try:
-                        for it in ebay_suchen_text(s, q, graded=False):
+                        items = ebay_suchen_text(s, q, graded=False)
+                        vorher = len(sets)
+                        for it in items:
                             set_pruefen(it)
+                        print(f"  eBay Sets-Suche '{q}': {len(items)} Treffer, {len(sets) - vorher} neue Sets/Lots erkannt")
+                        for it in items[:15]:
+                            if not set_erkennen(it.get("title", "")):
+                                print(f"    nicht erkannt: {it.get('title', '')[:100]}")
                     except Exception as e:
                         fehler.append(f"eBay Sets '{q}': {e}")
                     time.sleep(0.3)
