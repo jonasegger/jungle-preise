@@ -60,7 +60,7 @@ ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem %
 AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb dieser Stunden enden
 
 EBAY_MARKT = "EBAY_US"          # Haupt-Marktplatz (für Links "eBay verkauft")
-EBAY_MAERKTE = ("EBAY_US", "EBAY_DE")   # hier wird nach Angeboten gesucht (gleiche Artikel nur einmal)
+EBAY_MAERKTE = ("EBAY_US", "EBAY_DE", "EBAY_CH")   # hier wird nach Angeboten gesucht (gleiche Artikel nur einmal)
 EBAY_LIEFERLAND = None          # z. B. "DE": nur Angebote mit Lieferung nach Deutschland
 PRICECHARTING_AKTIV = True       # PSA-9-Wert + Einzelverkäufe von pricecharting.com (Webseite)
 FANATICS_AKTIV = True           # einmal täglich (07:17) mit den Gratis-Credits; schaltet sich vor Kosten selbst ab
@@ -159,7 +159,7 @@ SPALTEN = ["Datum", "Nr", "Karte", "Grade", "Median_USD", "Verkaeufe",
 EBAY_KATEGORIE = "183454"   # CCG Individual Cards
 EBAY_DOMAIN = {"EBAY_US": "www.ebay.com", "EBAY_DE": "www.ebay.de", "EBAY_GB": "www.ebay.co.uk",
                "EBAY_FR": "www.ebay.fr", "EBAY_IT": "www.ebay.it", "EBAY_ES": "www.ebay.es",
-               "EBAY_CA": "www.ebay.ca", "EBAY_AU": "www.ebay.com.au"}
+               "EBAY_CA": "www.ebay.ca", "EBAY_AU": "www.ebay.com.au", "EBAY_CH": "www.ebay.ch"}
 TITEL_AUSSCHLUSS = ["unlimited", "no symbol", "scratch", "error", "lot", "proxy", "custom",
                     "reprint", "japanese", "japan", "korean", "chinese", "fake", "replica",
                     "shadowless", "sticker", "binder", "empty", "slab only", "case only",
