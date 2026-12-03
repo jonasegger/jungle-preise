@@ -163,7 +163,8 @@ EBAY_DOMAIN = {"EBAY_US": "www.ebay.com", "EBAY_DE": "www.ebay.de", "EBAY_GB": "
 TITEL_AUSSCHLUSS = ["unlimited", "no symbol", "scratch", "error", "lot", "proxy", "custom",
                     "reprint", "japanese", "japan", "korean", "chinese", "fake", "replica",
                     "shadowless", "sticker", "binder", "empty", "slab only", "case only",
-                    "non-holo", "non holo", "nonholo", "spanish", "espanol", "español", "german",
+                    "non-holo", "non holo", "nonholo", "non-foil", "non foil", "no holo", "kein holo",
+                    "ohne holo", "spanish", "espanol", "español", "german",
                     "deutsch", "french", "francais", "français", "italian", "italiano", "portuguese",
                     "dutch", "polish"]
 ANDERE_GRADER = ["psa", "cgc", "bgs", "beckett", "sgc", "tag", "ace", "ags"]
@@ -485,6 +486,8 @@ def pricecharting_lauf(tag):
         for x in v:
             if x["id"] in bekannte or doppelt(nr, x["datum"], x["preis"], x["quelle"], alle_verkaeufe):
                 continue
+            if x.get("titel") and karte_falsch(x["titel"], nr):
+                continue                   # z. B. Non-Holo, falsche Nummer, anderes Set
             bekannte.add(x["id"])
             neue_verkaeufe.append([x["datum"], nr, name, "PSA 9", f"{x['preis']:.2f}",
                                    "" if x["gelistet"] is None else f"{x['gelistet']:.2f}",
@@ -970,14 +973,27 @@ def karte_passt(titel, nr, name):
         return False
     if "jungle" not in t or not re.search(r"\b(1st|first)\b|\b1\.\s?(ed|auflage)|erste\s+(edition|auflage)", t):
         return False
+    return not karte_falsch(titel, nr)
+
+
+def karte_falsch(titel, nr):
+    """Eindeutig falsch? (Ausschlusswort, andere Karte im Titel, falsche Nummer, Non-Holo-Nummer, anderes Set)"""
+    t = titel.lower()
+    if re.search(r"\b(fossil|base set|team rocket|gym|neo)\b", t) and "jungle" not in t:
+        return True
     if any(w in t for w in TITEL_AUSSCHLUSS):
-        return False
+        return True
     if any(re.search(name_muster(n2), t) for nr2, n2, _ in KARTEN if nr2 != nr):
-        return False                       # mehrere Karten im Titel -> Paket/Lot
-    nummern = re.findall(r"(?<!\d)0?(\d{1,2})\s*/\s*64(?!\d)", t) + re.findall(r"#\s*0?(\d{1,2})\b", t)
+        return True                        # mehrere Karten im Titel -> Paket/Lot
+    nummern = (re.findall(r"(?<!\d)0?(\d{1,2})\s*/\s*64(?!\d)", t) + re.findall(r"#\s*0?(\d{1,2})\b", t)
+               + re.findall(r"\b(?:no|nr|number|card)\.?\s*#?\s*0?(\d{1,2})\b", t))
     if nummern and str(nr) not in nummern:
-        return False
-    return True
+        return True                        # falsche Kartennummer
+    # Non-Holo-Version derselben Karte hat in Jungle die Nummer + 16 (z. B. Flareon Holo #3, Non-Holo #19):
+    # steht diese Nummer irgendwo im Titel (auch ohne # oder /64) und nicht die richtige -> Non-Holo
+    if str(nr) not in nummern and re.search(rf"(?<![\d.,/$])0?{nr + 16}(?![\d.,%$])", t):
+        return True
+    return False
 
 
 def titel_passt(titel, nr, name, grader, grade):
