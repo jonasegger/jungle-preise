@@ -1158,6 +1158,8 @@ def ebay_link(name, grader, grade, verkauft=False):
     return f"https://{EBAY_DOMAIN.get(EBAY_MARKT, 'www.ebay.com')}/sch/i.html?{urlencode(p)}"
 
 
+# eBay-Suche je Karte ("..." = genau dieser Begriff, -non = ohne "non", z. B. Non-Holo)
+EBAY_SUCHMUSTER = '{name} "{grader} {grade}" "holo" "jungle" "edition" -non'
 EBAY_MAX_SEITEN = 6     # je 100 Treffer; nach Preis sortiert -> alle Seiten holen, sonst fallen teure Karten raus
 
 
@@ -1183,7 +1185,7 @@ def ebay_suchen(session, name, grader, grade):
     filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
     if EBAY_LIEFERLAND:
         filt += f",deliveryCountry:{EBAY_LIEFERLAND}"
-    return ebay_abfrage(session, f"{name} jungle {grader} {grade}", filt)
+    return ebay_abfrage(session, EBAY_SUCHMUSTER.format(name=name, grader=grader.lower(), grade=grade), filt)
 
 
 def ebay_suchen_text(session, q, graded=True):

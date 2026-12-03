@@ -20,17 +20,12 @@ if r.ok:
     print(" titel_passt:", j.titel_passt(d.get("title", ""), nr, name, "PSA", "9"))
 else:
     print(r.text[:500])
-for q in (f"{name} jungle PSA 9", f'{name} "psa 9" "holo" "jungle" "edition" -non'):
-    filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
-    alle = j.ebay_abfrage(s, q, filt)
-    titel = [x.get("title", "") for x in alle]
-    passend = [t for t in titel if j.titel_passt(t, nr, name, "PSA", "9")]
-    print(f"\nSuche {q!r}: {len(alle)} Treffer, enthalten={any(item_id in (x.get('itemId') or '') for x in alle)}, "
-          f"passend (Filter) = {len(passend)}")
-    print("  Titel mit 'non':", sum("non" in t.lower() for t in titel),
-          "| ohne 'holo':", sum("holo" not in t.lower() for t in titel),
-          "| ohne 'psa 9':", sum("psa 9" not in t.lower() for t in titel))
-    for t in titel[:6]:
-        print("   ", t[:100])
-items = j.ebay_suchen(s, name, "PSA", "9")
-print(f"\nebay_suchen (Script): {len(items)} Treffer, enthalten={any(item_id in (x.get('itemId') or '') for x in items)}")
+filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
+alt = [x for x in j.ebay_abfrage(s, f"{name} jungle PSA 9", filt) if j.titel_passt(x.get("title", ""), nr, name, "PSA", "9")]
+neu = j.ebay_suchen(s, name, "PSA", "9")
+neu_ids = {x.get("itemId") for x in neu}
+print(f"\nAlte Suche: {len(alt)} passend | neue Suche {j.EBAY_SUCHMUSTER.format(name=name, grader='psa', grade='9')!r}: "
+      f"{len(neu)} Treffer, enthalten={any(item_id in (x.get('itemId') or '') for x in neu)}")
+for x in alt:
+    if x.get("itemId") not in neu_ids:
+        print("  FEHLT in neuer Suche:", x.get("title", "")[:110], "|", x.get("price", {}).get("value"))
