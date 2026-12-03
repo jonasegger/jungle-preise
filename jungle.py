@@ -1362,9 +1362,6 @@ def angebote_lauf():
                         for it in items:
                             set_pruefen(it)
                         print(f"  eBay Sets-Suche '{q}': {len(items)} Treffer, {len(sets) - vorher} neue Sets/Lots erkannt")
-                        for it in items[:15]:
-                            if not set_erkennen(it.get("title", "")):
-                                print(f"    nicht erkannt: {it.get('title', '')[:100]}")
                     except Exception as e:
                         fehler.append(f"eBay Sets '{q}': {e}")
                     time.sleep(0.3)
