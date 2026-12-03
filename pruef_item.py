@@ -24,8 +24,13 @@ filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
 alt = [x for x in j.ebay_abfrage(s, f"{name} jungle PSA 9", filt) if j.titel_passt(x.get("title", ""), nr, name, "PSA", "9")]
 neu = j.ebay_suchen(s, name, "PSA", "9")
 neu_ids = {x.get("itemId") for x in neu}
-print(f"\nAlte Suche: {len(alt)} passend | neue Suche {j.EBAY_SUCHMUSTER.format(name=name, grader='psa', grade='9')!r}: "
+print(f"\nAlte Suche: {len(alt)} passend | neue Suche {j.EBAY_SUCHMUSTER.format(name=name, nr=nr, grader='psa', grade='9')!r}: "
       f"{len(neu)} Treffer, enthalten={any(item_id in (x.get('itemId') or '') for x in neu)}")
 for x in alt:
     if x.get("itemId") not in neu_ids:
         print("  FEHLT in neuer Suche:", x.get("title", "")[:110], "|", x.get("price", {}).get("value"))
+alt_ids = {x.get("itemId") for x in alt}
+for x in neu:
+    t = x.get("title", "")
+    if x.get("itemId") not in alt_ids:
+        print("  NUR in neuer Suche:", t[:110], "| Filter:", j.titel_passt(t, nr, name, "PSA", "9"))
