@@ -20,13 +20,17 @@ if r.ok:
     print(" titel_passt:", j.titel_passt(d.get("title", ""), nr, name, "PSA", "9"))
 else:
     print(r.text[:500])
-for q in (f"{name} jungle PSA 9", f"{name} jungle 1st edition PSA 9"):
-    for filt in ("conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}", "buyingOptions:{FIXED_PRICE|AUCTION}"):
-        r = s.get("https://api.ebay.com/buy/browse/v1/item_summary/search", timeout=30, params={
-            "q": q, "category_ids": j.EBAY_KATEGORIE, "filter": filt, "sort": "price", "limit": "200"})
-        d = r.json()
-        ids = [x.get("itemId") for x in d.get("itemSummaries") or []]
-        print(f"\nSuche '{q}' filter={filt}: total={d.get('total')} geliefert={len(ids)} "
-              f"enthalten={any(item_id in (i or '') for i in ids)}")
+for q in (f"{name} jungle PSA 9", f'{name} "psa 9" "holo" "jungle" "edition" -non'):
+    filt = "conditionIds:{2750},buyingOptions:{FIXED_PRICE|AUCTION}"
+    alle = j.ebay_abfrage(s, q, filt)
+    titel = [x.get("title", "") for x in alle]
+    passend = [t for t in titel if j.titel_passt(t, nr, name, "PSA", "9")]
+    print(f"\nSuche {q!r}: {len(alle)} Treffer, enthalten={any(item_id in (x.get('itemId') or '') for x in alle)}, "
+          f"passend (Filter) = {len(passend)}")
+    print("  Titel mit 'non':", sum("non" in t.lower() for t in titel),
+          "| ohne 'holo':", sum("holo" not in t.lower() for t in titel),
+          "| ohne 'psa 9':", sum("psa 9" not in t.lower() for t in titel))
+    for t in titel[:6]:
+        print("   ", t[:100])
 items = j.ebay_suchen(s, name, "PSA", "9")
 print(f"\nebay_suchen (Script): {len(items)} Treffer, enthalten={any(item_id in (x.get('itemId') or '') for x in items)}")
