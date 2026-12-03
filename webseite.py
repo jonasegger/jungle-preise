@@ -143,7 +143,7 @@ def auktion_zelle(e):
     badge = {"gleich": '<span class="badge gleich">⏰ endet gleich</span>',
              "bald": '<span class="badge bald">⏰ endet bald</span>'}.get(kl, "")
     iso = e.isoformat()
-    return (f'<td class="r"><span class="badge auktion">🔨 Auktion</span> {badge}<br>'
+    return (f'<td class="r" data-sort="{e.timestamp():.0f}"><span class="badge auktion">🔨 Auktion</span> {badge}<br>'
             f'endet {e.strftime("%d.%m. %H:%M")}<br><span class="countdown leise">{rest_text(std)}</span></td>',
             kl, iso)
 
@@ -355,6 +355,9 @@ tr.bald td.gut,tr.gleich td.gut{{background:var(--gut)}} tr.bald td.ok,tr.gleich
 .karten{{display:grid;grid-template-columns:repeat(auto-fill,minmax(480px,1fr));gap:18px}}
 .karte{{border:1px solid var(--linie);border-radius:10px;padding:14px}} .diagramm{{width:100%;height:auto;display:block;margin-top:6px}}
 .diagramm .raster{{stroke:var(--linie);stroke-width:1}} .diagramm .achse{{fill:var(--leise);font-size:11px}}
+th.sortierbar{{cursor:pointer;user-select:none;white-space:nowrap}} th.sortierbar:hover{{color:var(--a)}}
+th.sortierbar::after{{content:" ⇅";color:var(--leise);font-weight:400;font-size:11px}}
+th.sortierbar.auf::after{{content:" ▲";color:var(--a)}} th.sortierbar.ab::after{{content:" ▼";color:var(--a)}}
 .diagramm .ziel{{fill:transparent;cursor:default}} .diagramm .ziel.link{{cursor:pointer}}
 #tip{{position:fixed;z-index:50;pointer-events:none;background:var(--flaeche);color:var(--text);border:1px solid var(--linie);
   border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.45;white-space:pre-line;max-width:320px;
@@ -453,6 +456,43 @@ Klick öffnet den Verkauf in einem neuen Tab.</p>
     el.addEventListener("click", function () {{
       var l = el.getAttribute("data-link");
       if (l) window.open(l, "_blank", "noopener");
+    }});
+  }});
+}})();
+
+// Sortieren: Klick auf Spaltenüberschrift (nochmal = umgekehrt)
+(function () {{
+  function wert(td) {{
+    if (!td) return {{n: null, t: ""}};
+    if (td.hasAttribute("data-sort")) return {{n: parseFloat(td.getAttribute("data-sort")), t: ""}};
+    var t = td.textContent.trim(), m;
+    if ((m = t.match(/(\\d{{1,2}})\\.(\\d{{1,2}})\\.(\\d{{4}})(?:\\s+(\\d{{1,2}}):(\\d{{2}}))?/)))
+      return {{n: new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime(), t: t}};
+    if ((m = t.match(/^#\\s*(\\d+)/))) return {{n: parseFloat(m[1]), t: t}};
+    var z = t.replace(/[$€,\\s]|CHF|USD|EUR/g, "").match(/^-?\\d+(\\.\\d+)?/);
+    if (z && /^[$€\\d\\-]|^(CHF|USD|EUR)/.test(t)) return {{n: parseFloat(z[0]), t: t}};
+    return {{n: null, t: t.toLowerCase()}};
+  }}
+  document.querySelectorAll("table").forEach(function (tab) {{
+    var kopf = tab.querySelectorAll("thead th"), body = tab.tBodies[0];
+    if (!body || body.rows.length < 2) return;
+    kopf.forEach(function (th, i) {{
+      th.classList.add("sortierbar"); th.title = "Klicken zum Sortieren";
+      th.addEventListener("click", function () {{
+        var auf = !th.classList.contains("auf");
+        kopf.forEach(function (x) {{ x.classList.remove("auf", "ab"); }});
+        th.classList.add(auf ? "auf" : "ab");
+        var zeilen = Array.prototype.slice.call(body.rows);
+        zeilen.sort(function (a, b) {{
+          var x = wert(a.cells[i]), y = wert(b.cells[i]), r;
+          if (x.n !== null && y.n !== null) r = x.n - y.n;
+          else if (x.n !== null) r = -1;
+          else if (y.n !== null) r = 1;
+          else r = x.t.localeCompare(y.t, "de");
+          return auf ? r : -r;
+        }});
+        zeilen.forEach(function (z) {{ body.appendChild(z); }});
+      }});
     }});
   }});
 }})();
