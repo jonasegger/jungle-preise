@@ -7,6 +7,7 @@ und Verlauf der gemeldeten Angebote. Reines HTML/SVG, keine externen Abhängigke
 import datetime as dt
 import html
 import math
+import re
 
 E = html.escape
 
@@ -14,6 +15,13 @@ E = html.escape
 FARBE_VERKAUF = "#257de0"      # Einzelverkäufe (Punkte)
 FARBE_MEDIAN = "#f47230"       # PokeInvest-Median (Linie)
 FARBE_PC = "#00a888"           # PriceCharting-Wert (Linie)
+
+
+def ebay_link(url):
+    """eBay-Artikellink ohne Umleitung: beendete Angebote leitet eBay sonst auf die Produktseite (/p/...) um."""
+    url = url or ""
+    m = re.match(r"(https?://(?:www\.)?ebay\.[a-z.]+/itm/(?:[^/?#]+/)?\d+)", url)
+    return f"{m.group(1)}?nordt=true" if m else url
 
 
 def geld(x, dezimal=True):
@@ -91,7 +99,7 @@ def diagramm(verkaeufe, median_reihe, pc_reihe, tage=180, breite=720, hoehe=240)
                          f'data-tip="{E(name)}&#10;{datum_de(d.isoformat())}: {geld(w)}"/>')
     for d, w, v in pkt:
         bo = v.get("Best_Offer") == "ja"
-        link = v.get("Link") or ""
+        link = ebay_link(v.get("Link"))
         tip = (f'{datum_de(d.isoformat())} · {geld(w)}'
                + (f'&#10;Best Offer (gelistet {geld(v.get("Gelistet_USD"))})' if bo and v.get("Gelistet_USD")
                   else "&#10;Best Offer" if bo else "")
@@ -210,7 +218,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
     def weitere(a):
         if not a.get("weitere"):
             return zusatz(a)
-        teile = " · ".join(f'<a href="{E(x["link"])}" target="_blank" rel="noopener">{E(x["quelle"])} '
+        teile = " · ".join(f'<a href="{E(ebay_link(x["link"]))}" target="_blank" rel="noopener">{E(x["quelle"])} '
                            f'{geld(x.get("gesamt_usd"))}</a>' for x in a["weitere"])
         return (f'<div class="leise">Auch: {teile} <span title="{E(a.get("gleich_grund", ""))}">ⓘ</span></div>'
                 + zusatz(a))
@@ -230,7 +238,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 f'<td>{E(a.get("quellen") or a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
                 f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
                 f'<td>{E(a.get("vergleich_text") or "")}</td>{spalte_art}'
-                f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a>{weitere(a)}</td></tr>')
+                f'<td><a href="{E(ebay_link(a["link"]))}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a>{weitere(a)}</td></tr>')
 
     mit_wert = [a for a in angebote if a.get("prozent") is not None]
     sofort = [a for a in mit_wert if not a.get("auktion") and a["prozent"] <= 130]
@@ -267,7 +275,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 f'<td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b></td>'
                 f'<td>{E(a.get("karten_text", ""))}</td><td>{E(", ".join(a.get("grades") or []))}</td>'
                 f'<td class="r">{p}</td><td>{E(a.get("vergleich_text") or "")}</td>{art}'
-                f'<td><a href="{E(a["link"])}" target="_blank" rel="noopener">{E(a["titel"][:90])}</a>{weitere(a)}</td></tr>')
+                f'<td><a href="{E(ebay_link(a["link"]))}" target="_blank" rel="noopener">{E(a["titel"][:90])}</a>{weitere(a)}</td></tr>')
     namen = {nr: name for nr, name, _, _ in karten}
 
     def karten_txt(z):
@@ -294,7 +302,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
             + "".join(f'<tr><td>{datum_de(z["Verkaufsdatum"])}</td><td class="r">{geld(z["Preis_USD"])}</td>'
                       f'<td>{E(karten_txt(z))}</td><td>{E(z.get("Grades", ""))}</td>'
                       f'<td>{"Best Offer" if z.get("Best_Offer") == "ja" else ""}</td><td>{E(z.get("Quelle", ""))}</td>'
-                      f'<td><a href="{E(z.get("Link", ""))}" target="_blank" rel="noopener">{E(z.get("Titel", "")[:90])}</a></td></tr>'
+                      f'<td><a href="{E(ebay_link(z.get("Link", "")))}" target="_blank" rel="noopener">{E(z.get("Titel", "")[:90])}</a></td></tr>'
                       for z in sv) + "</tbody></table>") if sv
            else '<p class="leise">Noch keine verkauften Sets/Lots erfasst.</p>'))
 
@@ -304,7 +312,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         vz.append(f'<tr data-nr="{E(z["Nr"])}" data-quelle="{E(z["Quelle"].lower())}" data-prozent="{E(z["Prozent"])}">'
                   f'<td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
                   f'<td class="r">{geld(z["Preis_USD"])}</td><td class="r">{E(z["Prozent"])} %</td>'
-                  f'<td>{E(z["Vergleich"])}</td><td><a href="{E(z["Link"])}" target="_blank" rel="noopener">'
+                  f'<td>{E(z["Vergleich"])}</td><td><a href="{E(ebay_link(z["Link"]))}" target="_blank" rel="noopener">'
                   f'{E(z["Titel"][:70])}</a></td></tr>')
     verlauf_html = (("<table><thead><tr><th>Gemeldet</th><th>Quelle</th><th>Karte</th><th class='r'>Preis</th>"
                      "<th class='r'>%</th><th>Vergleich</th><th>Angebot</th></tr></thead><tbody>"
@@ -320,7 +328,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
             f'<tr><td>{datum_de(v["Verkaufsdatum"])}</td><td class="r">{geld(v["Preis_USD"])}</td>'
             f'<td class="r leise">{geld(v["Gelistet_USD"]) if v.get("Gelistet_USD") else ""}</td>'
             f'<td>{"Best Offer" if v.get("Best_Offer") == "ja" else ("Best Offer möglich" if v.get("Best_Offer") == "möglich" else "")}</td><td>{E(v.get("Quelle", ""))}</td>'
-            f'<td><a href="{E(v.get("Link", ""))}" target="_blank" rel="noopener">{E(v.get("Titel", "")[:70])}</a></td></tr>'
+            f'<td><a href="{E(ebay_link(v.get("Link", "")))}" target="_blank" rel="noopener">{E(v.get("Titel", "")[:70])}</a></td></tr>'
             for v in reversed(vk[-12:]))
         abschnitte.append(
             f'<section class="karte" id="karte-{nr}"><h3>#{nr} {E(name)} <span class="leise">PSA 9</span></h3>'
