@@ -212,6 +212,13 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 e = None
         return e
 
+    def gebote_info(a):
+        if not a.get("auktion") or a.get("gebote") is None:
+            return ""
+        if not a["gebote"]:
+            return '<br><span class="badge start">Startpreis</span><br><span class="leise">noch keine Gebote</span>'
+        return f'<br><span class="leise">{a["gebote"]} Gebot{"e" if a["gebote"] != 1 else ""}</span>'
+
     def zusatz(a):
         return f'<div class="leise">{E(a["zusatz_text"])}</div>' if a.get("zusatz_text") else ""
 
@@ -236,7 +243,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 f'data-art="{"auktion" if auktion else "sofort"}" data-prozent="{a["prozent"]:.1f}">'
                 f'<td class="r {pk}"><b>{a["prozent"]:.0f} %</b></td>'
                 f'<td>{E(a.get("quellen") or a["quelle"])}</td><td><a href="#karte-{a["nr"]}">#{a["nr"]} {E(a["name"])}</a></td>'
-                f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b></td>'
+                f'<td class="r"><b>{geld(a.get("gesamt_usd") or a["gesamt"])}</b>{gebote_info(a)}</td>'
                 f'<td>{E(a.get("vergleich_text") or "")}</td>{spalte_art}'
                 f'<td><a href="{E(ebay_link(a["link"]))}" target="_blank" rel="noopener">{E(a["titel"][:80])}</a>{weitere(a)}</td></tr>')
 
@@ -251,10 +258,11 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         + ((kopf.format(preis="Preis inkl. Versand", r="", art="Art") + "".join(zeile(a) for a in sofort)
             + "</tbody></table>") if sofort else '<p class="leise">Zurzeit keine Sofortkauf-Angebote bis 130 %.</p>')
         + "<h3 style='margin-top:18px'>Laufende Auktionen <span class='leise'>(nach Ende sortiert, nächste zuerst)</span></h3>"
-          "<p class='leise'>Aktuelles Gebot – steigt meist bis zum Ende. <span class='badge bald'>⏰ endet bald</span> = "
+          "<p class='leise'>Aktuelles Gebot – steigt meist bis zum Ende. <span class='badge start'>Startpreis</span> = noch niemand hat geboten, "
+          "der Preis ist das Mindestgebot (oft hoch angesetzt). <span class='badge bald'>⏰ endet bald</span> = "
           "unter 24 Std., <span class='badge gleich'>⏰ endet gleich</span> = unter 3 Std.; der Countdown läuft live, "
           "beendete Auktionen verschwinden. Preisfarbe (% vom Vergleich) erst in den letzten 24 Std.</p>"
-        + ((kopf.format(preis="Aktuelles Gebot", r=" class='r'", art="Endet") + "".join(zeile(a, True) for a in auktionen)
+        + ((kopf.format(preis="Gebot / Startpreis", r=" class='r'", art="Endet") + "".join(zeile(a, True) for a in auktionen)
             + "</tbody></table>") if auktionen else '<p class="leise">Zurzeit keine laufenden Auktionen.</p>'))
     fan_txt = f" · Fanatics-Angebote Stand {E(fanatics_stand)}" if fanatics_stand else ""
 
@@ -272,7 +280,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 f'data-nr="{nrs}" data-quelle="{E((a.get("quellen") or a["quelle"]).lower())}" '
                 f'data-art="{"auktion" if a.get("auktion") else "sofort"}"'
                 f'{pz}>'
-                f'<td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b></td>'
+                f'<td>{E(a.get("quellen") or a["quelle"])}</td><td class="r"><b>{geld(a.get("gesamt_usd"))}</b>{gebote_info(a)}</td>'
                 f'<td>{E(a.get("karten_text", ""))}</td><td>{E(", ".join(a.get("grades") or []))}</td>'
                 f'<td class="r">{p}</td><td>{E(a.get("vergleich_text") or "")}</td>{art}'
                 f'<td><a href="{E(ebay_link(a["link"]))}" target="_blank" rel="noopener">{E(a["titel"][:90])}</a>{weitere(a)}</td></tr>')
@@ -294,7 +302,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         + ((set_kopf.format(preis="Preis", art="Art") + "".join(set_zeile(a) for a in sets_sofort)
             + "</tbody></table>") if sets_sofort else '<p class="leise">Zurzeit keine Sets/Lots zum Sofortkauf.</p>')
         + "<h3 style='margin-top:18px'>Laufende Auktionen <span class='leise'>(nach Ende sortiert)</span></h3>"
-        + ((set_kopf.format(preis="Aktuelles Gebot", art="Endet") + "".join(set_zeile(a) for a in sets_auktion)
+        + ((set_kopf.format(preis="Gebot / Startpreis", art="Endet") + "".join(set_zeile(a) for a in sets_auktion)
             + "</tbody></table>") if sets_auktion else '<p class="leise">Zurzeit keine Set-/Lot-Auktionen.</p>')
         + "<h3 style='margin-top:18px'>Verkaufte Sets/Lots</h3>"
         + (("<table><thead><tr><th>Datum</th><th class='r'>Preis</th><th>Karten</th><th>Noten</th><th>Art</th>"
@@ -359,7 +367,7 @@ tr.bald td:first-child{{box-shadow:inset 4px 0 0 #f47230}} tr.gleich td:first-ch
 tr.bald td.gut,tr.gleich td.gut{{background:var(--gut)}} tr.bald td.ok,tr.gleich td.ok{{background:var(--ok)}}
 .badge{{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}}
 .badge.auktion{{background:var(--b-auk);color:var(--b-auk-t)}} .badge.bald{{background:var(--b-bald);color:var(--b-bald-t)}}
-.badge.gleich{{background:var(--b-gl);color:var(--b-gl-t)}}
+.badge.gleich{{background:var(--b-gl);color:var(--b-gl-t)}} .badge.start{{background:var(--hell);color:var(--leise);border:1px solid var(--linie)}}
 .karten{{display:grid;grid-template-columns:repeat(auto-fill,minmax(480px,1fr));gap:18px}}
 .karte{{border:1px solid var(--linie);border-radius:10px;padding:14px}} .diagramm{{width:100%;height:auto;display:block;margin-top:6px}}
 .diagramm .raster{{stroke:var(--linie);stroke-width:1}} .diagramm .achse{{fill:var(--leise);font-size:11px}}

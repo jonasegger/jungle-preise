@@ -1087,16 +1087,23 @@ def fanatics_auswerten(row, median):
     ende_dt = None
     if typ_roh in ("weekly", "premier"):
         preis = row.get("current_bid_usd") or row.get("starting_bid_usd") or row.get("price_usd")
+        try:
+            gebote = int(row.get("bid_count") or 0)
+        except (TypeError, ValueError):
+            gebote = 0
+        if not row.get("current_bid_usd"):
+            gebote = 0
         ende = row.get("ends_at") or ""
         try:
             ende_dt = dt.datetime.fromisoformat(str(ende).replace("Z", "+00:00")).astimezone(ZEITZONE)
             ende = ende_dt.strftime("%d.%m. %H:%M")
         except ValueError:
             pass
-        gebote = row.get("bid_count")
-        typ = (f"{typ_roh.capitalize()}-Auktion (aktuelles Gebot{', ' + str(gebote) + ' Gebote' if gebote else ''}, "
-               f"Gesamt inkl. {FANATICS_AUFGELD:.0%} Aufgeld), endet {ende}")
+        typ = (f"{typ_roh.capitalize()}-Auktion ("
+               + ("Startpreis, noch keine Gebote" if not gebote else f"aktuelles Gebot, {gebote} Gebot{'e' if gebote != 1 else ''}")
+               + f", Gesamt inkl. {FANATICS_AUFGELD:.0%} Aufgeld), endet {ende}")
     else:
+        gebote = None
         preis = row.get("buy_now_price_usd") or row.get("price_usd")
         typ = "Buy Now" + (" / Preisvorschlag" if row.get("allow_offers") else "")
     preis = float(preis or 0)
@@ -1118,7 +1125,8 @@ def fanatics_auswerten(row, median):
             "titel": row.get("title", ""), "preis": preis, "versand": None,
             "versand_text": "Vault, Versand extra", "zusatz_text": zusatz,
             "zusatz_usd": round(karte_geb + auslief, 2), "gesamt": gesamt, "waehrung": "USD", "gesamt_usd": gesamt,
-            "prozent": prozent, "typ": typ, "verkaeufer": " · ".join(hinweis), "link": row.get("url", "")}
+            "prozent": prozent, "typ": typ, "gebote": gebote, "verkaeufer": " · ".join(hinweis),
+            "link": row.get("url", "")}
 
 
 def fanatics_angebote(mediane):
@@ -1230,6 +1238,14 @@ def angebot_auswerten(item, median):
     prozent = gesamt_usd / median * 100 if (gesamt_usd is not None and median) else None
     opts = item.get("buyingOptions", [])
     ende_dt = None
+    gebote = None
+    if "FIXED_PRICE" not in opts:
+        try:
+            gebote = int(item.get("bidCount") or 0)
+        except (TypeError, ValueError):
+            gebote = 0
+        if not item.get("currentBidPrice"):
+            gebote = 0                     # ohne Gebot liefert eBay nur den Startpreis
     if "FIXED_PRICE" in opts:
         typ = "Sofortkauf" + (" / Preisvorschlag" if "BEST_OFFER" in opts else "")
     else:
@@ -1239,11 +1255,12 @@ def angebot_auswerten(item, median):
             ende = ende_dt.strftime("%d.%m. %H:%M")
         except ValueError:
             pass
-        typ = f"Auktion (aktuelles Gebot), endet {ende}"
+        typ = (f"Auktion ({'Startpreis, noch keine Gebote' if not gebote else f'aktuelles Gebot, {gebote} Gebot' + ('e' if gebote != 1 else '')}), "
+               f"endet {ende}")
     s = item.get("seller") or {}
     return {"quelle": "eBay", "auktion": "FIXED_PRICE" not in opts, "ende_dt": ende_dt,
             "titel": item.get("title", ""), "preis": preis, "versand": versand, "gesamt": gesamt,
-            "waehrung": waehrung, "gesamt_usd": gesamt_usd, "prozent": prozent, "typ": typ,
+            "waehrung": waehrung, "gesamt_usd": gesamt_usd, "prozent": prozent, "typ": typ, "gebote": gebote,
             "verkaeufer": (f'{s["username"]} ({s.get("feedbackPercentage", "?")} %, '
                            f'{s.get("feedbackScore", "?")} Bewertungen)') if s.get("username") else "",
             "link": item.get("itemWebUrl", "")}
