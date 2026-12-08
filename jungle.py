@@ -1557,10 +1557,14 @@ def melden(angebote, sets=()):
     if GEMELDET_DATEI.exists():
         gemeldet = GEMELDET_DATEI.read_text(encoding="utf-8").splitlines()
     # ältere Einträge hatten die Form "link|preis" -> nur den Link vergleichen
-    gemeldet = list(dict.fromkeys(z.split("|")[0] for z in gemeldet if z.strip()))
+    def kennung(link):
+        # eBay: Artikelnummer statt Link -> dasselbe Angebot auf ebay.com/.de/.ch nur einmal melden
+        m = re.search(r"ebay\.[a-z.]+/itm/(?:[^/?#]+/)?(\d{9,})", link or "")
+        return f"ebay-{m.group(1)}" if m else (link or "").split("?")[0]
+    gemeldet = list(dict.fromkeys(kennung(z.split("|")[0]) for z in gemeldet if z.strip()))
     schon = set(gemeldet)
     def alle_links(a):
-        return [x["link"].split("?")[0] for x in [a] + a.get("weitere", []) if x.get("link")]
+        return [kennung(x["link"]) for x in [a] + a.get("weitere", []) if x.get("link")]
 
     neu, neue_sets = [], []
     for a in angebote:
