@@ -1,7 +1,7 @@
 """
 Erzeugt die öffentliche Übersichtsseite (site/index.html) für GitHub Pages:
 aktuelle Angebote, Preisübersicht, Verlauf je Karte (Verkäufe + Tageswerte)
-und Verlauf der gemeldeten Angebote. Reines HTML/SVG, keine externen Abhängigkeiten.
+und die neuesten Verkäufe (Last sold). Reines HTML/SVG, keine externen Abhängigkeiten.
 """
 
 import datetime as dt
@@ -326,53 +326,40 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                       for z in sv) + "</tbody></table>") if sv
            else '<p class="leise">Noch keine verkauften Sets/Lots erfasst.</p>'))
 
-    # ---- Verlauf gemeldeter Angebote (mit späterem Endpreis, sobald bekannt)
-    def schluessel(link):
-        m = re.search(r"ebay\.[a-z.]+/itm/(?:[^/?#]+/)?(\d{9,})", link or "")
-        if m:
-            return f"ebay-{m.group(1)}"
-        m = re.search(r"fanaticscollect\.com/[a-z-]+/([0-9a-f-]{36})", link or "")   # Lot-ID, ohne Namenszusatz
-        return f"fc-{m.group(1)}" if m else (link or "").split("?")[0].rstrip("/")
-    verkauft = {}
-    for v in sorted(verkaeufe, key=lambda v: v.get("Verkaufsdatum", "")):
-        for k in {v.get("ID"), schluessel(v.get("Link"))}:
-            if k:
-                verkauft.setdefault(k, []).append(v)
-
-    def endverkauf(z):
-        """Verkauf desselben Angebots frühestens am Tag der Meldung (ältere = früher schon einmal verkauft)."""
-        ab = (dt.date.fromisoformat(z["Gemeldet"][:10]) - dt.timedelta(days=1)).isoformat()
-        return next((v for v in verkauft.get(schluessel(z["Link"]), []) if v.get("Verkaufsdatum", "") >= ab), None)
-    vz = []
-    for z in sorted(verlauf, key=lambda z: z["Gemeldet"], reverse=True)[:100]:
-        v = endverkauf(z)
-        art = z.get("Art") or ""
-        if v:
-            try:
-                diff = (float(v["Preis_USD"]) / float(z["Preis_USD"]) - 1) * 100
-            except (ValueError, ZeroDivisionError):
-                diff = 0
-            pfeil = f' <span class="leise">({diff:+.0f} %)</span>' if abs(diff) >= 1 else ""
-            end = (f'<b>{geld(v["Preis_USD"])}</b>{pfeil}<br><span class="leise">{datum_de(v["Verkaufsdatum"])}'
-                   f'{" · Best Offer" if v.get("Best_Offer") == "ja" else ""}</span>')
-        else:
-            end = '<span class="leise">—</span>'
-        badge = ('<span class="badge auktion">🔨 Auktion</span>' if art == "Auktion"
-                 else '<span class="badge start">Sofortkauf</span>' if art == "Sofortkauf" else "")
-        preis_hinweis = '<br><span class="leise">Gebot bei Meldung</span>' if art == "Auktion" else ""
-        if z.get("Geprueft"):
-            preis_hinweis += f'<br><span class="leise">geprüft {E(datum_de(z["Geprueft"][:10])[:6])} {E(z["Geprueft"][11:16])}</span>'
-        vz.append(f'<tr data-nr="{E(z["Nr"])}" data-quelle="{E(z["Quelle"].lower())}" data-prozent="{E(z["Prozent"])}">'
-                  f'<td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
-                  f'<td>{badge}</td><td class="r">{geld(z["Preis_USD"])}{preis_hinweis}</td><td class="r">{E(z["Prozent"])} %</td>'
-                  f'<td class="r">{end}</td>'
-                  f'<td>{E(z["Vergleich"])}</td><td><a href="{E(ebay_link(z["Link"]))}" target="_blank" rel="noopener">'
-                  f'{E(z["Titel"][:70])}</a></td></tr>')
-    verlauf_html = (("<table><thead><tr><th>Gemeldet</th><th>Quelle</th><th>Karte</th><th>Art</th>"
-                     "<th class='r'>Preis bei Meldung</th><th class='r'>%</th><th class='r'>Verkauft für</th>"
-                     "<th>Vergleich</th><th>Angebot</th></tr></thead><tbody>"
-                     + "".join(vz) + "</tbody></table>") if vz else
-                    '<p class="leise">Noch keine gemeldeten Angebote.</p>')
+    # ---- Last sold: neueste tatsächliche Verkäufe aller Karten (effektiv bezahlter Preis)
+    namen = {nr: name for nr, name, _, _ in karten}
+    heute_ = dt.date.today()
+    med90 = {}
+    for nr in namen:
+        w = sorted(float(v["Preis_USD"]) for v in verkaeufe
+                   if str(v.get("Nr")) == str(nr) and v.get("Preis_USD")
+                   and (heute_ - dt.date.fromisoformat(v["Verkaufsdatum"][:10])).days <= 90)
+        if w:
+            med90[nr] = w[len(w) // 2] if len(w) % 2 else (w[len(w) // 2 - 1] + w[len(w) // 2]) / 2
+    ls = sorted((v for v in verkaeufe if v.get("Preis_USD") and v.get("Verkaufsdatum")),
+                key=lambda v: (v["Verkaufsdatum"], v.get("Erfasst_am", "")), reverse=True)[:150]
+    lz = []
+    for v in ls:
+        nr = int(v["Nr"])
+        preis = float(v["Preis_USD"])
+        m = med90.get(nr)
+        proz = preis / m * 100 if m else None
+        art = ("Best Offer" if v.get("Best_Offer") == "ja" else
+               "Auktion" if "Auktion" in (v.get("Quelle") or "") else "")
+        gel = (f'<br><span class="leise">gelistet {geld(v["Gelistet_USD"])}</span>'
+               if v.get("Best_Offer") == "ja" and v.get("Gelistet_USD") else "")
+        lz.append(f'<tr data-nr="{nr}" data-quelle="{E((v.get("Quelle") or "").lower())}"'
+                  f'{f" data-prozent={chr(34)}{proz:.1f}{chr(34)}" if proz else ""}>'
+                  f'<td data-sort="{E(v["Verkaufsdatum"].replace("-", ""))}">{datum_de(v["Verkaufsdatum"])}</td>'
+                  f'<td><a href="#karte-{nr}">#{nr} {E(namen.get(nr, v.get("Karte", "")))}</a></td>'
+                  f'<td class="r"><b>{geld(preis)}</b>{gel}</td>'
+                  f'<td class="r {prozent_klasse(proz) if proz else ""}">{f"{proz:.0f} %" if proz else "—"}</td>'
+                  f'<td>{art}</td><td>{E(v.get("Quelle", ""))}</td>'
+                  f'<td><a href="{E(ebay_link(v.get("Link", "")))}" target="_blank" rel="noopener">'
+                  f'{E((v.get("Titel") or "")[:80])}</a></td></tr>')
+    lastsold_html = (("<table><thead><tr><th>Verkauft</th><th>Karte</th><th class='r'>Bezahlt</th>"
+                      "<th class='r'>% vom Median 90 T.</th><th>Art</th><th>Quelle</th><th>Titel</th></tr></thead><tbody>"
+                      + "".join(lz) + "</tbody></table>") if lz else '<p class="leise">Noch keine Verkäufe erfasst.</p>')
 
     # ---- Je Karte: Diagramm + letzte Verkäufe
     abschnitte = []
@@ -436,7 +423,7 @@ th.sortierbar.auf::after{{content:" ▲";color:var(--a)}} th.sortierbar.ab::afte
 </style></head><body><main>
 <h1>Jungle 1st Edition Holo – Preise & Angebote</h1>
 <p class="leise">Stand {E(stand)} · PSA 9 · Vergleichswert: {E(vergleich_text)}{fan_txt}</p>
-<nav><a href="#angebote">Angebote</a><a href="#sets">Sets &amp; Lots</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#gemeldet">Gemeldete Angebote</a></nav>
+<nav><a href="#angebote">Angebote</a><a href="#sets">Sets &amp; Lots</a><a href="#uebersicht">Übersicht</a><a href="#verlauf">Verlauf je Karte</a><a href="#lastsold">Last sold</a></nav>
 
 <h2 id="angebote">Aktuelle Angebote</h2>
 <div class="filter" id="filter">
@@ -449,7 +436,7 @@ th.sortierbar.auf::after{{content:" ▲";color:var(--a)}} th.sortierbar.ab::afte
   <button id="f-reset" type="button">Zurücksetzen</button>
   <span id="f-info" class="leise"></span>
 </div>
-<p class="leise" style="margin-top:4px">Filter gilt für Angebote, Sets &amp; Lots und gemeldete Angebote.</p>
+<p class="leise" style="margin-top:4px">Filter gilt für Angebote, Sets &amp; Lots und Last sold.</p>
 <p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.
 eBay wird stündlich geprüft, Fanatics 1× täglich (Gratis-Credits) – bei Fanatics steht unter dem Preis, wann er zuletzt geprüft wurde.
 eBay-Preise inkl. Versand. Fanatics: Karte liegt im Vault – Kartengebühr (2,9 %), Auslieferung (ca. 3 % des Werts + FedEx)
@@ -470,10 +457,10 @@ Klick öffnet den Verkauf in einem neuen Tab.</p>
 {legende()}
 <div class="karten">{"".join(abschnitte)}</div>
 
-<h2 id="gemeldet">Gemeldete Angebote</h2>
-<p class="leise">Preis und % zum Zeitpunkt der Meldung – bei Auktionen das damalige Gebot. „Verkauft für“ = tatsächlicher Endpreis,
-sobald der Verkauf bekannt ist (eBay meist am selben Tag, Fanatics ca. 1 Tag später).</p>
-<div class="tabelle">{verlauf_html}</div>
+<h2 id="lastsold">Last sold</h2>
+<p class="leise">Die neuesten tatsächlichen PSA-9-Verkäufe aller 16 Karten mit effektiv bezahltem Preis (Best Offer: angenommener
+Preis, Fanatics-Auktionen inkl. Aufgeld). % = im Vergleich zum Median aller Verkäufe der letzten 90 Tage. Klick auf den Titel öffnet den Verkauf.</p>
+<div class="tabelle">{lastsold_html}</div>
 
 <p class="leise" style="margin-top:40px">Daten: <a href="https://www.pokeinvest.io">Prices by PokeInvest</a> ·
 <a href="https://www.pricecharting.com">PriceCharting</a> · eBay · Fanatics Collect. Automatisch erzeugt, keine Gewähr.</p>
