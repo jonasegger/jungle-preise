@@ -132,7 +132,7 @@ ISSUE_DATEI = BERICHT / "neue_angebote.md"
 SITE = ORDNER / "site"                              # Webseite für GitHub Pages
 VERLAUF_CSV = DATEN / "angebote_verlauf.csv"        # jede gemeldete Angebot-Zeile, dauerhaft
 VERLAUF_SPALTEN = ["Gemeldet", "Quelle", "Nr", "Karte", "Grade", "Preis_USD", "Prozent", "Vergleich", "Titel", "Link",
-                   "Art", "Ende"]
+                   "Art", "Ende", "Geprueft"]
 FANATICS_CACHE = DATEN / "fanatics_angebote.json"   # letzte Fanatics-Angebote (für die stündliche Webseite)
 REEF_CREDITS_DATEI = DATEN / "reef_credits.txt"   # mitgezählte ReefAPI-Credits
 FANATICS_AUS_DATEI = DATEN / "fanatics_aus.txt"     # existiert -> Fanatics bleibt abgeschaltet
@@ -1126,7 +1126,8 @@ def fanatics_auswerten(row, median):
             "titel": row.get("title", ""), "preis": preis, "versand": None,
             "versand_text": "Vault, Versand extra", "zusatz_text": zusatz,
             "zusatz_usd": round(karte_geb + auslief, 2), "gesamt": gesamt, "waehrung": "USD", "gesamt_usd": gesamt,
-            "prozent": prozent, "typ": typ, "gebote": gebote, "verkaeufer": " · ".join(hinweis),
+            "prozent": prozent, "typ": typ, "gebote": gebote, "geprueft": jetzt().isoformat(timespec="minutes"),
+            "verkaeufer": " · ".join(hinweis),
             "link": row.get("url", "")}
 
 
@@ -1507,8 +1508,15 @@ def fanatics_laden(sets=False):
     except (FileNotFoundError, ValueError):
         return [], None
     liste = []
+    stand_iso = ""
+    try:
+        stand_iso = dt.datetime.strptime(d.get("stand") or "", "%d.%m.%Y %H:%M").replace(
+            tzinfo=ZEITZONE).isoformat(timespec="minutes")
+    except ValueError:
+        pass
     for a in d.get("sets" if sets else "angebote", []):
         a["ende_dt"] = dt.datetime.fromisoformat(a["ende_dt"]) if a.get("ende_dt") else None
+        a.setdefault("geprueft", stand_iso)
         if a.get("auktion") and a["ende_dt"] and a["ende_dt"] < jetzt():
             continue    # abgelaufene Auktionen nicht mehr zeigen
         liste.append(a)
@@ -1550,6 +1558,17 @@ def angebot_zusammenfassung(angebote, fehler):
     if fehler:
         text += "\n**Fehler:**\n" + "".join(f"- {md(f)}\n" for f in fehler)
     zusammenfassung(text)
+
+
+def geprueft_text(iso):
+    """'2026-12-08T07:17+01:00' -> '08.12. 07:17 (vor 5 Std.)'"""
+    try:
+        t = dt.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return ""
+    std = (jetzt() - t).total_seconds() / 3600
+    vor = f"vor {std * 60:.0f} Min." if std < 1 else f"vor {std:.0f} Std." if std < 48 else f"vor {std / 24:.0f} Tagen"
+    return f'{t.astimezone(ZEITZONE).strftime("%d.%m. %H:%M")} ({vor})'
 
 
 def melden(angebote, sets=()):
@@ -1617,6 +1636,8 @@ def melden(angebote, sets=()):
                  f'  [{md(a["titel"])}]({a["link"]})\n'
                  + (f'  Letzte PSA-9-Verkäufe: {md(letzte)}\n' if letzte else "")
                  + (f'  {md(a["zusatz_text"])}\n' if a.get("zusatz_text") else "")
+                 + (f'  Preis zuletzt geprüft: {geprueft_text(a["geprueft"])} (Fanatics wird 1× täglich abgefragt)\n'
+                    if a.get("geprueft") and a["quelle"] == "Fanatics" else "")
                  + "".join(f'  Auch bei {x["quelle"]}: [{geld(x["gesamt_usd"])}]({x["link"]})'
                            f' ({a.get("gleich_grund", "")})\n' for x in a.get("weitere", []))
                  + f'  Prüfen: [eBay verkauft]({ebay_link(a["name"], grader, grade, True)}) · '
@@ -1641,7 +1662,8 @@ def melden(angebote, sets=()):
         [jetzt().strftime("%Y-%m-%d %H:%M"), a["quelle"], a["nr"], a["name"], a["grade"],
          f'{(a["gesamt_usd"] or a["gesamt"]):.2f}', f'{a["prozent"]:.0f}', a.get("vergleich_text", ""),
          a["titel"], a["link"], "Auktion" if a.get("auktion") else "Sofortkauf",
-         a["ende_dt"].strftime("%Y-%m-%d %H:%M") if a.get("ende_dt") else ""] for a in neu])
+         a["ende_dt"].strftime("%Y-%m-%d %H:%M") if a.get("ende_dt") else "",
+         (a.get("geprueft") or "")[:16].replace("T", " ")] for a in neu])
     DATEN.mkdir(exist_ok=True)
     GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
     print(f"{len(neu)} neue Angebote, {len(neue_sets)} neue Sets -> Issue.")

@@ -212,12 +212,24 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                 e = None
         return e
 
+    def geprueft_info(a):
+        g = a.get("geprueft")
+        if not g or a.get("quelle") != "Fanatics":
+            return ""
+        try:
+            t = dt.datetime.fromisoformat(g)
+        except ValueError:
+            return ""
+        return (f'<br><span class="leise geprueft" data-t="{E(g)}" title="Fanatics wird 1× täglich abgefragt">'
+                f'geprüft {t.strftime("%d.%m. %H:%M")}</span>')
+
     def gebote_info(a):
         if not a.get("auktion") or a.get("gebote") is None:
-            return ""
+            return geprueft_info(a)
         if not a["gebote"]:
-            return '<br><span class="badge start">Startpreis</span><br><span class="leise">noch keine Gebote</span>'
-        return f'<br><span class="leise">{a["gebote"]} Gebot{"e" if a["gebote"] != 1 else ""}</span>'
+            return ('<br><span class="badge start">Startpreis</span><br><span class="leise">noch keine Gebote</span>'
+                    + geprueft_info(a))
+        return f'<br><span class="leise">{a["gebote"]} Gebot{"e" if a["gebote"] != 1 else ""}</span>' + geprueft_info(a)
 
     def zusatz(a):
         return f'<div class="leise">{E(a["zusatz_text"])}</div>' if a.get("zusatz_text") else ""
@@ -348,6 +360,8 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         badge = ('<span class="badge auktion">🔨 Auktion</span>' if art == "Auktion"
                  else '<span class="badge start">Sofortkauf</span>' if art == "Sofortkauf" else "")
         preis_hinweis = '<br><span class="leise">Gebot bei Meldung</span>' if art == "Auktion" else ""
+        if z.get("Geprueft"):
+            preis_hinweis += f'<br><span class="leise">geprüft {E(datum_de(z["Geprueft"][:10])[:6])} {E(z["Geprueft"][11:16])}</span>'
         vz.append(f'<tr data-nr="{E(z["Nr"])}" data-quelle="{E(z["Quelle"].lower())}" data-prozent="{E(z["Prozent"])}">'
                   f'<td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
                   f'<td>{badge}</td><td class="r">{geld(z["Preis_USD"])}{preis_hinweis}</td><td class="r">{E(z["Prozent"])} %</td>'
@@ -437,6 +451,7 @@ th.sortierbar.auf::after{{content:" ▲";color:var(--a)}} th.sortierbar.ab::afte
 </div>
 <p class="leise" style="margin-top:4px">Filter gilt für Angebote, Sets &amp; Lots und gemeldete Angebote.</p>
 <p class="leise">% = Preis im Verhältnis zum Vergleichswert. Grün = unter 90 %, gelb = unter 100 %. Fanatics-Auktionen inkl. 20 % Aufgeld.
+eBay wird stündlich geprüft, Fanatics 1× täglich (Gratis-Credits) – bei Fanatics steht unter dem Preis, wann er zuletzt geprüft wurde.
 eBay-Preise inkl. Versand. Fanatics: Karte liegt im Vault – Kartengebühr (2,9 %), Auslieferung (ca. 3 % des Werts + FedEx)
 und ggf. Einfuhrabgaben kommen dazu und sind bei jedem Angebot vermerkt, aber nicht im % eingerechnet.</p>
 <div class="tabelle">{angebote_html}</div>
@@ -488,6 +503,15 @@ sobald der Verkauf bekannt ist (eBay meist am selben Tag, Fanatics ca. 1 Tag sp�
     }});
   }}
   tick(); setInterval(tick, 60000);
+  function vor() {{
+    document.querySelectorAll(".geprueft[data-t]").forEach(function (el) {{
+      var std = (new Date() - new Date(el.getAttribute("data-t"))) / 3600000;
+      var t = std < 1 ? Math.round(std * 60) + " Min." : std < 48 ? Math.round(std) + " Std." : Math.round(std / 24) + " Tagen";
+      el.textContent = el.textContent.split(" (vor")[0] + " (vor " + t + ")";
+      el.style.color = std > 12 ? "#b0651a" : "";
+    }});
+  }}
+  vor(); setInterval(vor, 60000);
 }})();
 
 // Diagramm: Tooltip beim Überfahren, Klick öffnet den Verkauf in neuem Tab
