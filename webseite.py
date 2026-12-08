@@ -314,16 +314,49 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
                       for z in sv) + "</tbody></table>") if sv
            else '<p class="leise">Noch keine verkauften Sets/Lots erfasst.</p>'))
 
-    # ---- Verlauf gemeldeter Angebote
+    # ---- Verlauf gemeldeter Angebote (mit späterem Endpreis, sobald bekannt)
+    def schluessel(link):
+        m = re.search(r"ebay\.[a-z.]+/itm/(?:[^/?#]+/)?(\d{9,})", link or "")
+        if m:
+            return f"ebay-{m.group(1)}"
+        m = re.search(r"fanaticscollect\.com/[a-z-]+/([0-9a-f-]{36})", link or "")   # Lot-ID, ohne Namenszusatz
+        return f"fc-{m.group(1)}" if m else (link or "").split("?")[0].rstrip("/")
+    verkauft = {}
+    for v in sorted(verkaeufe, key=lambda v: v.get("Verkaufsdatum", "")):
+        for k in {v.get("ID"), schluessel(v.get("Link"))}:
+            if k:
+                verkauft.setdefault(k, []).append(v)
+
+    def endverkauf(z):
+        """Verkauf desselben Angebots frühestens am Tag der Meldung (ältere = früher schon einmal verkauft)."""
+        ab = (dt.date.fromisoformat(z["Gemeldet"][:10]) - dt.timedelta(days=1)).isoformat()
+        return next((v for v in verkauft.get(schluessel(z["Link"]), []) if v.get("Verkaufsdatum", "") >= ab), None)
     vz = []
     for z in sorted(verlauf, key=lambda z: z["Gemeldet"], reverse=True)[:100]:
+        v = endverkauf(z)
+        art = z.get("Art") or ""
+        if v:
+            try:
+                diff = (float(v["Preis_USD"]) / float(z["Preis_USD"]) - 1) * 100
+            except (ValueError, ZeroDivisionError):
+                diff = 0
+            pfeil = f' <span class="leise">({diff:+.0f} %)</span>' if abs(diff) >= 1 else ""
+            end = (f'<b>{geld(v["Preis_USD"])}</b>{pfeil}<br><span class="leise">{datum_de(v["Verkaufsdatum"])}'
+                   f'{" · Best Offer" if v.get("Best_Offer") == "ja" else ""}</span>')
+        else:
+            end = '<span class="leise">—</span>'
+        badge = ('<span class="badge auktion">🔨 Auktion</span>' if art == "Auktion"
+                 else '<span class="badge start">Sofortkauf</span>' if art == "Sofortkauf" else "")
+        preis_hinweis = '<br><span class="leise">Gebot bei Meldung</span>' if art == "Auktion" else ""
         vz.append(f'<tr data-nr="{E(z["Nr"])}" data-quelle="{E(z["Quelle"].lower())}" data-prozent="{E(z["Prozent"])}">'
                   f'<td>{E(z["Gemeldet"])}</td><td>{E(z["Quelle"])}</td><td>#{E(z["Nr"])} {E(z["Karte"])}</td>'
-                  f'<td class="r">{geld(z["Preis_USD"])}</td><td class="r">{E(z["Prozent"])} %</td>'
+                  f'<td>{badge}</td><td class="r">{geld(z["Preis_USD"])}{preis_hinweis}</td><td class="r">{E(z["Prozent"])} %</td>'
+                  f'<td class="r">{end}</td>'
                   f'<td>{E(z["Vergleich"])}</td><td><a href="{E(ebay_link(z["Link"]))}" target="_blank" rel="noopener">'
                   f'{E(z["Titel"][:70])}</a></td></tr>')
-    verlauf_html = (("<table><thead><tr><th>Gemeldet</th><th>Quelle</th><th>Karte</th><th class='r'>Preis</th>"
-                     "<th class='r'>%</th><th>Vergleich</th><th>Angebot</th></tr></thead><tbody>"
+    verlauf_html = (("<table><thead><tr><th>Gemeldet</th><th>Quelle</th><th>Karte</th><th>Art</th>"
+                     "<th class='r'>Preis bei Meldung</th><th class='r'>%</th><th class='r'>Verkauft für</th>"
+                     "<th>Vergleich</th><th>Angebot</th></tr></thead><tbody>"
                      + "".join(vz) + "</tbody></table>") if vz else
                     '<p class="leise">Noch keine gemeldeten Angebote.</p>')
 
@@ -423,6 +456,8 @@ Klick öffnet den Verkauf in einem neuen Tab.</p>
 <div class="karten">{"".join(abschnitte)}</div>
 
 <h2 id="gemeldet">Gemeldete Angebote</h2>
+<p class="leise">Preis und % zum Zeitpunkt der Meldung – bei Auktionen das damalige Gebot. „Verkauft für“ = tatsächlicher Endpreis,
+sobald der Verkauf bekannt ist (eBay meist am selben Tag, Fanatics ca. 1 Tag später).</p>
 <div class="tabelle">{verlauf_html}</div>
 
 <p class="leise" style="margin-top:40px">Daten: <a href="https://www.pokeinvest.io">Prices by PokeInvest</a> ·

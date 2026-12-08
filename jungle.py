@@ -131,7 +131,8 @@ EBAY_HTML = BERICHT / "angebote.html"
 ISSUE_DATEI = BERICHT / "neue_angebote.md"
 SITE = ORDNER / "site"                              # Webseite für GitHub Pages
 VERLAUF_CSV = DATEN / "angebote_verlauf.csv"        # jede gemeldete Angebot-Zeile, dauerhaft
-VERLAUF_SPALTEN = ["Gemeldet", "Quelle", "Nr", "Karte", "Grade", "Preis_USD", "Prozent", "Vergleich", "Titel", "Link"]
+VERLAUF_SPALTEN = ["Gemeldet", "Quelle", "Nr", "Karte", "Grade", "Preis_USD", "Prozent", "Vergleich", "Titel", "Link",
+                   "Art", "Ende"]
 FANATICS_CACHE = DATEN / "fanatics_angebote.json"   # letzte Fanatics-Angebote (für die stündliche Webseite)
 REEF_CREDITS_DATEI = DATEN / "reef_credits.txt"   # mitgezählte ReefAPI-Credits
 FANATICS_AUS_DATEI = DATEN / "fanatics_aus.txt"     # existiert -> Fanatics bleibt abgeschaltet
@@ -1639,7 +1640,8 @@ def melden(angebote, sets=()):
     pc_csv_anhaengen(VERLAUF_CSV, VERLAUF_SPALTEN, [
         [jetzt().strftime("%Y-%m-%d %H:%M"), a["quelle"], a["nr"], a["name"], a["grade"],
          f'{(a["gesamt_usd"] or a["gesamt"]):.2f}', f'{a["prozent"]:.0f}', a.get("vergleich_text", ""),
-         a["titel"], a["link"]] for a in neu])
+         a["titel"], a["link"], "Auktion" if a.get("auktion") else "Sofortkauf",
+         a["ende_dt"].strftime("%Y-%m-%d %H:%M") if a.get("ende_dt") else ""] for a in neu])
     DATEN.mkdir(exist_ok=True)
     GEMELDET_DATEI.write_text("\n".join(gemeldet[-3000:]) + "\n", encoding="utf-8")
     print(f"{len(neu)} neue Angebote, {len(neue_sets)} neue Sets -> Issue.")
