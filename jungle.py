@@ -698,7 +698,7 @@ def cardapi_lauf(tag):
 # ------------------------------------------------------------------ Sets & Lots
 SET_WOERTER = ("lot", "set", "bundle", "collection", "holos", "complete", "sammlung", "konvolut")
 KOMPLETT_MUSTER = (r"complete\s+(?:1st\s+edition\s+)?(?:jungle\s+)?holo\s+set", r"complete\s+set",
-                   r"full\s+(?:holo\s+)?set", r"\ball\s+16\b", r"\b16\s*/\s*16\b", r"\b16\s+holos?\b",
+                   r"full\s+(?:holo\s+)?set", r"\ball\s+16\b", r"\b16\s*/\s*16\b", r"(?<![#\d/])(?<!#\s)\b16\s+holos\b",
                    r"set\s+of\s+16", r"\b1\s*-\s*16\b", r"master\s+set")
 
 
@@ -715,8 +715,10 @@ def set_erkennen(titel, grader=None):
         return None
     karten = [nr for nr, name, _ in KARTEN if re.search(name_muster(name), t)]
     komplett = any(re.search(m, t) for m in KOMPLETT_MUSTER) and "holo" in t
+    if len(karten) == 1:
+        return None                        # genau eine Karte im Titel -> Einzelkarte, kein Set
     ist_set = len(karten) >= 2 or komplett or (
-        "holo" in t and any(re.search(rf"\b{w}\b", t) for w in SET_WOERTER) and len(karten) != 1)
+        "holo" in t and any(re.search(rf"\b{w}\b", t) for w in SET_WOERTER))
     if not ist_set:
         return None
     if komplett and len(karten) < 2:
