@@ -32,6 +32,7 @@ import html
 import json
 import os
 import re
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -1534,7 +1535,35 @@ def webseite_erzeugen(angebote, sets, fanatics_stand):
                    angebote=angebote, verlauf=pc_csv_lesen(VERLAUF_CSV),
                    sets_angebote=sets, sets_verkauft=pc_csv_lesen(SETS_CSV),
                    stand=jetzt().strftime("%d.%m.%Y %H:%M"), vergleich_text=vgl, fanatics_stand=fanatics_stand)
+    daten_json_schreiben()
     print(f"Webseite erzeugt: {SITE / 'index.html'}")
+
+
+def daten_json_schreiben(anzahl=10):
+    """site/daten.json für die Chrome-Erweiterung: je Karte die letzten Verkäufe + Mediane (PSA 9)."""
+    verk = pc_csv_lesen(PC_VERKAEUFE_CSV)
+    heute_ = dt.date.fromisoformat(heute())
+    karten = {}
+    for nr, name, _ in KARTEN:
+        v = sorted((z for z in verk if z.get("Nr") == str(nr) and z.get("Preis_USD")),
+                   key=lambda z: (z["Verkaufsdatum"], z.get("Erfasst_am", "")), reverse=True)
+        p5 = [float(z["Preis_USD"]) for z in v[:VERGLEICH_ANZAHL]]
+        p90 = [float(z["Preis_USD"]) for z in v
+               if (heute_ - dt.date.fromisoformat(z["Verkaufsdatum"][:10])).days <= 90]
+        karten[str(nr)] = {
+            "name": name,
+            "median5": round(statistics.median(p5), 2) if p5 else None,
+            "median90": round(statistics.median(p90), 2) if p90 else None,
+            "anzahl90": len(p90),
+            "verkaeufe": [{"datum": z["Verkaufsdatum"][:10], "preis": float(z["Preis_USD"]),
+                           "best_offer": z.get("Best_Offer") == "ja",
+                           "gelistet": float(z["Gelistet_USD"]) if z.get("Gelistet_USD") else None,
+                           "quelle": z.get("Quelle", ""), "titel": z.get("Titel", ""), "link": z.get("Link", "")}
+                          for z in v[:anzahl]]}
+    SITE.mkdir(exist_ok=True)
+    (SITE / "daten.json").write_text(json.dumps({
+        "stand": jetzt().isoformat(timespec="minutes"), "grade": "PSA 9",
+        "vergleich_anzahl": VERGLEICH_ANZAHL, "karten": karten}, ensure_ascii=False), encoding="utf-8")
 
 
 def angebot_text(a):
