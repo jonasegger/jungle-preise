@@ -1563,6 +1563,7 @@ def daten_json_schreiben(anzahl=10):
     SITE.mkdir(exist_ok=True)
     (SITE / "daten.json").write_text(json.dumps({
         "stand": jetzt().isoformat(timespec="minutes"), "grade": "PSA 9",
+        "kurse": {w: round(k, 6) for w in ("EUR", "CHF", "GBP") if (k := in_usd(1.0, w))},
         "vergleich_anzahl": VERGLEICH_ANZAHL, "karten": karten}, ensure_ascii=False), encoding="utf-8")
 
 
