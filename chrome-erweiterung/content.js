@@ -13,30 +13,20 @@
     return document.title || "";
   }
 
-  // "US $684.00" / "US$ 739.40" / "$1,150.00" -> 684 (nur USD, sonst null)
-  function usd(text) {
-    if (!text) return null;
-    var m = text.replace(/ /g, " ").match(/(?:US\s?\$|USD\s?|^\s*\$|\s\$)\s?([\d.,]+)/);
-    if (!m) return null;
-    var z = m[1];
-    if (/,\d{2}$/.test(z) && z.indexOf(".") >= 0) z = z.replace(/\./g, "").replace(",", ".");  // 1.150,00
-    else z = z.replace(/,/g, "");
-    var w = parseFloat(z);
-    return isNaN(w) ? null : w;
-  }
-
-  function preisLesen() {
-    var ergebnis = { preis: null, versand: null, hinweis: "" };
+  function preisLesen(kurse) {
+    var ergebnis = { preis: null, versand: null, hinweis: "", original: "" };
     if (/ebay\./.test(location.hostname)) {
       var p = document.querySelector(".x-price-primary, [data-testid='x-price-primary']");
-      ergebnis.preis = p ? usd(p.textContent) : null;
+      var b = p ? jungleBetrag(p.textContent) : null;
+      ergebnis.preis = jungleInUsd(b, kurse);
+      if (b && b.waehrung !== "USD") ergebnis.original = b.waehrung + " " + b.betrag.toFixed(2);
       if (p && /mwst|vat/i.test((p.parentElement || p).textContent)) ergebnis.hinweis = "inkl. MWST";
       var v = document.querySelector("[data-testid='ux-labels-values--shipping'], .ux-labels-values--shipping, " +
                                       "[data-testid='d-shipping-minview']");
       if (v) {
         var vt = v.textContent;
         if (/free|kostenlos|gratis/i.test(vt)) ergebnis.versand = 0;
-        else ergebnis.versand = usd(vt);
+        else ergebnis.versand = jungleInUsd(jungleBetrag(vt), kurse);
       }
     }
     return ergebnis;
@@ -116,7 +106,8 @@
       teile.push('<div class="angebot ' + kl + '">Dieses Angebot: ' + geld(gesamt) +
                  ' = <span style="font-size:15px">' + proz.toFixed(0) + " %</span> vom Median der letzten " +
                  Math.min(ANZAHL, k.verkaeufe.length) + '<br><span class="leise" style="font-weight:400">' +
-                 geld(angebot.preis) + (angebot.hinweis ? " " + angebot.hinweis : "") +
+                 geld(angebot.preis) + (angebot.original ? " (" + esc(angebot.original) + ")" : "") +
+                 (angebot.hinweis ? " " + angebot.hinweis : "") +
                  (angebot.versand == null ? " · Versand nicht erkannt" :
                   angebot.versand === 0 ? " · Versand gratis" : " + " + geld(angebot.versand) + " Versand") +
                  "</span></div>");
@@ -157,7 +148,7 @@
                  "geladen werden (" + esc(antwort.fehler) + ").</div></div>", false);
         return;
       }
-      bauen(karte, antwort.daten, preisLesen());
+      bauen(karte, antwort.daten, preisLesen(antwort.daten.kurse));
     });
   }
 

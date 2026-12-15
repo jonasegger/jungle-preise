@@ -11,6 +11,18 @@ ein Kästchen mit:
   - bei eBay: Angebotspreis + Versand in % vom Median der letzten 5
     (bei anderen Grades als PSA 9 nur ein Hinweis, kein Prozentwert)
 
+In eBay-Suchergebnissen (ebay.com/.de/.ch) steht unter jedem Treffer zu einer
+der 16 Karten ein kleiner Balken:
+  - GRÜN: alle Kriterien erfüllt – Jungle 1st Edition Holo, richtige Karte
+    (keine Non-Holo/falsche Nummer/Sprache/Unlimited), PSA 9 und Preis inkl.
+    Versand unter dem Median der letzten 5 Verkäufe
+  - ROT: mindestens ein Kriterium nicht erfüllt, der Grund steht dabei
+    (z. B. "PSA 7", "unlimited", "Non-Holo (#19)", "114 %")
+  Maus über den Balken zeigt alle nicht erfüllten Kriterien.
+
+Alle Preise werden in USD angezeigt; CHF/EUR/GBP werden zum Tageskurs
+(EZB) umgerechnet.
+
 Die Daten kommen von https://jonasegger.github.io/jungle-preise/daten.json
 und werden stündlich aktualisiert (die Erweiterung speichert sie 30 Minuten).
 
