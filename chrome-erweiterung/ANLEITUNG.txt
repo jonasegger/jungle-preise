@@ -1,0 +1,39 @@
+Jungle 1st Edition – Last Sold (Chrome-Erweiterung)
+====================================================
+
+Was sie macht
+-------------
+Öffnest du in Chrome ein Angebot einer Jungle-1st-Edition-Holo-Karte auf
+eBay (ebay.com, ebay.de, ebay.ch) oder Fanatics Collect, erscheint unten rechts
+ein Kästchen mit:
+  - den letzten 5 PSA-9-Verkäufen (Datum, bezahlter Preis, Best Offer, Link)
+  - Median der letzten 5 und Median der letzten 90 Tage
+  - bei eBay: Angebotspreis + Versand in % vom Median der letzten 5
+    (bei anderen Grades als PSA 9 nur ein Hinweis, kein Prozentwert)
+
+Die Daten kommen von https://jonasegger.github.io/jungle-preise/daten.json
+und werden stündlich aktualisiert (die Erweiterung speichert sie 30 Minuten).
+
+Installieren (einmalig, ca. 1 Minute)
+-------------------------------------
+1. ZIP-Datei entpacken (Rechtsklick -> Alle extrahieren).
+2. In Chrome  chrome://extensions  öffnen.
+3. Oben rechts "Entwicklermodus" einschalten.
+4. "Entpackte Erweiterung laden" klicken und den Ordner
+   "jungle-last-sold" auswählen (den Ordner mit manifest.json).
+5. Fertig. Optional: Puzzle-Symbol in der Chrome-Leiste -> Erweiterung anpinnen.
+
+Bedienung
+---------
+  - Klick auf die Kopfzeile des Kästchens: ein-/ausklappen
+  - x: für diese Seite schließen
+  - "Alle Verkäufe & Chart": öffnet die Karte auf der Webseite
+
+Hinweise
+--------
+  - Funktioniert in Chrome, Edge und Brave am Computer, nicht in der eBay-App
+    oder in Chrome auf dem Handy (dort gibt es keine Erweiterungen).
+  - Den Ordner nach der Installation nicht löschen oder verschieben –
+    Chrome lädt die Erweiterung von dort.
+  - Aktualisieren: neuen Ordner über den alten kopieren, dann in
+    chrome://extensions beim Eintrag auf das Kreispfeil-Symbol klicken.

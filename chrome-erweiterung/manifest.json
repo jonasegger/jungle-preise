@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Jungle 1st Edition – Last Sold",
+  "version": "1.0.0",
+  "description": "Blendet bei eBay- und Fanatics-Angeboten von Jungle-1st-Edition-Holos die letzten 5 PSA-9-Verkäufe und Mediane ein.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "https://jonasegger.github.io/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.ebay.com/itm/*",
+        "*://*.ebay.de/itm/*",
+        "*://*.ebay.ch/itm/*",
+        "*://*.fanaticscollect.com/*"
+      ],
+      "js": [
+        "karten.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

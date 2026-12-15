@@ -105,3 +105,9 @@ Vor dem Kauf trotzdem Bilder, Kartennummer, 1st-Edition-Symbol und PSA-Zertifika
 PokeInvest: Median der letzten 90 Tage, stabil, ca. 4–5 Tage Verzögerung. PriceCharting: neueste Verkäufe meist 1–2 Tage alt. PriceCharting hat keine Gratis-API, deshalb wird die öffentliche Kartenseite einmal täglich gelesen (16 Aufrufe, mit Pause). Falls PriceCharting das blockiert, läuft alles andere normal weiter; abschalten mit `PRICECHARTING_AKTIV = False`.
 
 Prices by [PokeInvest](https://www.pokeinvest.io) · Werte und Verkäufe: [PriceCharting](https://www.pricecharting.com).
+
+
+## Chrome-Erweiterung „Last Sold“
+Ordner [`chrome-erweiterung/`](chrome-erweiterung/): blendet auf eBay- und Fanatics-Angeboten von Jungle-1st-Edition-Holos
+die letzten 5 PSA-9-Verkäufe, die Mediane und den Angebotspreis in % ein. Daten: `daten.json` auf der Webseite
+(wird bei jedem Lauf neu erzeugt). Installation: siehe `chrome-erweiterung/ANLEITUNG.txt`.
