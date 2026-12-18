@@ -1,0 +1,24 @@
+name: eBay-Suche (frei)
+on:
+  workflow_dispatch:
+    inputs:
+      suche1: {description: "Suchbegriff 1", required: true}
+      suche2: {description: "Suchbegriff 2 (optional)", required: false, default: ""}
+      suche3: {description: "Suchbegriff 3 (optional)", required: false, default: ""}
+permissions:
+  contents: read
+jobs:
+  suche:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - env:
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+          S1: ${{ inputs.suche1 }}
+          S2: ${{ inputs.suche2 }}
+          S3: ${{ inputs.suche3 }}
+        run: python ebay_suche.py "$S1" ${S2:+"$S2"} ${S3:+"$S3"}
