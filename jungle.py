@@ -87,7 +87,8 @@ CARDAPI_TAGE = 7
 CARDAPI_START_TAGE = 120
 # Sets & Lots: mehrere Jungle-1st-Edition-Holos in PSA (jede Note), komplette Holo-Sets oder Teile davon
 SETS_AKTIV = True
-SETS_EBAY_SUCHEN = ("jungle 1st edition holo psa lot", "jungle 1st edition holo psa set")
+SETS_EBAY_SUCHEN = ("jungle 1st edition holo psa lot", "jungle 1st edition holo psa set",
+                    "jungle 1st edition (complete,full) set psa")   # ohne Kategoriefilter (Sets stehen oft bei Lots)
 
 ZEITZONE = ZoneInfo("Europe/Berlin")
 
@@ -700,7 +701,7 @@ def cardapi_lauf(tag):
 # ------------------------------------------------------------------ Sets & Lots
 SET_WOERTER = ("lot", "set", "bundle", "collection", "holos", "complete", "sammlung", "konvolut")
 KOMPLETT_MUSTER = (r"complete\s+(?:1st\s+edition\s+)?(?:jungle\s+)?holo\s+set", r"complete\s+set",
-                   r"full\s+(?:holo\s+)?set", r"\ball\s+16\b", r"\b16\s*/\s*16\b", r"(?<![#\d/])(?<!#\s)\b16\s+holos\b",
+                   r"full\s+(?:16\s+)?(?:holo\s+)?(?:rares?\s+)?set", r"(?<![#\d/])\b16\s+holo\s+(?:rares?\s+)?set", r"\ball\s+16\b", r"\b16\s*/\s*16\b", r"(?<![#\d/])(?<!#\s)\b16\s+holos\b",
                    r"set\s+of\s+16", r"\b1\s*-\s*16\b", r"master\s+set")
 
 
@@ -709,6 +710,8 @@ def set_erkennen(titel, grader=None):
     t = f" {titel.lower()} "
     if "jungle" not in t or not re.search(r"\b(1st|first)\b|\b1\.\s?(ed|auflage)|erste\s+(edition|auflage)", t):
         return None
+    if re.search(r"/\s*(82|102|62|75|105|111|132|130|64\d)\b", t):
+        return None                        # Kartennummer aus einem anderen Set (z. B. Team Rocket /82)
     if "psa" not in t and str(grader or "").upper() != "PSA":
         return None
     if any(w in t for w in TITEL_AUSSCHLUSS if w not in ("lot", "binder")):
@@ -719,8 +722,9 @@ def set_erkennen(titel, grader=None):
     komplett = any(re.search(m, t) for m in KOMPLETT_MUSTER) and "holo" in t
     if len(karten) == 1:
         return None                        # genau eine Karte im Titel -> Einzelkarte, kein Set
+    ohne_setname = re.sub(r"jungle\s+set", " ", t)   # "Jungle Set" ist nur der Name der Serie
     ist_set = len(karten) >= 2 or komplett or (
-        "holo" in t and any(re.search(rf"\b{w}\b", t) for w in SET_WOERTER))
+        "holo" in t and any(re.search(rf"\b{w}\b", ohne_setname) for w in SET_WOERTER))
     if not ist_set:
         return None
     if komplett and len(karten) < 2:
@@ -1434,7 +1438,7 @@ def angebote_lauf():
             if SETS_AKTIV:
                 for q in SETS_EBAY_SUCHEN:
                     try:
-                        items = ebay_suchen_text(s, q, graded=False)
+                        items = ebay_suchen_text(s, q, graded=False, kategorie="")
                         vorher = len(sets)
                         for it in items:
                             set_pruefen(it)
