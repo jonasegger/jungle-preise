@@ -10,7 +10,7 @@ for q in sys.argv[1:]:
         s = requests.Session()
         s.headers.update({"Authorization": f"Bearer {tok}", "X-EBAY-C-MARKETPLACE-ID": markt})
         try:
-            items = j.ebay_abfrage(s, q, "buyingOptions:{FIXED_PRICE|AUCTION}")
+            items = j.ebay_abfrage(s, q, "buyingOptions:{FIXED_PRICE|AUCTION}", kategorie="")
         except Exception as e:
             print(f"{markt} '{q}': Fehler {e}")
             continue

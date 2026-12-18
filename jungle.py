@@ -1194,13 +1194,15 @@ EBAY_SUCHMUSTER = '{name} "{grader} {grade}" jungle (holo,foil,"{nr}/64") (editi
 EBAY_MAX_SEITEN = 6     # je 100 Treffer; nach Preis sortiert -> alle Seiten holen, sonst fallen teure Karten raus
 
 
-def ebay_abfrage(session, q, filt):
-    """Alle Treffer einer eBay-Suche (mehrere Seiten à 100)."""
+def ebay_abfrage(session, q, filt, kategorie=None):
+    """Alle Treffer einer eBay-Suche (mehrere Seiten à 100). kategorie="" = ohne Kategoriefilter."""
     alle = []
+    kat = EBAY_KATEGORIE if kategorie is None else kategorie
     for seite in range(EBAY_MAX_SEITEN):
-        r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", timeout=30, params={
-            "q": q, "category_ids": EBAY_KATEGORIE, "filter": filt, "sort": "price",
-            "limit": "100", "offset": str(seite * 100)})
+        params = {"q": q, "filter": filt, "sort": "price", "limit": "100", "offset": str(seite * 100)}
+        if kat:
+            params["category_ids"] = kat
+        r = session.get("https://api.ebay.com/buy/browse/v1/item_summary/search", timeout=30, params=params)
         if r.status_code == 429:
             raise RuntimeError("eBay-Tageslimit erreicht")
         r.raise_for_status()
@@ -1220,11 +1222,11 @@ def ebay_suchen(session, name, grader, grade):
     return ebay_abfrage(session, EBAY_SUCHMUSTER.format(name=name, nr=nr, grader=grader.lower(), grade=grade), filt)
 
 
-def ebay_suchen_text(session, q, graded=True):
+def ebay_suchen_text(session, q, graded=True, kategorie=None):
     filt = "buyingOptions:{FIXED_PRICE|AUCTION}" + (",conditionIds:{2750}" if graded else "")
     if EBAY_LIEFERLAND:
         filt += f",deliveryCountry:{EBAY_LIEFERLAND}"
-    return ebay_abfrage(session, q, filt)
+    return ebay_abfrage(session, q, filt, kategorie)
 
 
 def angebot_auswerten(item, median):
