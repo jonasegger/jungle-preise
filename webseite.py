@@ -162,7 +162,7 @@ def prozent_klasse(p):
     return "gut" if p < 90 else "ok" if p < 100 else ""
 
 
-def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, verlauf,
+def bauen(ziel, *, karten, angebots_nrn, gekauft=(), preise, pc_werte, verkaeufe, angebote, verlauf,
           stand, vergleich_text, fanatics_stand=None, sets_angebote=(), sets_verkauft=()):
     """karten: [(nr, name, pokeinvest_url, pricecharting_url)], preise/pc_werte/verkaeufe/verlauf: CSV-Zeilen."""
     ziel.mkdir(parents=True, exist_ok=True)
@@ -197,7 +197,7 @@ def bauen(ziel, *, karten, angebots_nrn, preise, pc_werte, verkaeufe, angebote, 
         n90 = sum(1 for v in vk if v["Verkaufsdatum"] >= (dt.date.today() - dt.timedelta(days=90)).isoformat())
         zeilen.append(f'<tr><td><a href="#karte-{nr}">#{nr} {E(name)}</a></td><td class="r">{geld(m)}</td>'
                       f'<td class="r leise">{delta}</td><td class="r">{geld(pcw)}</td><td class="r">{letzte_txt}</td>'
-                      f'<td class="r">{n90}</td><td class="c">{"✓" if nr in angebots_nrn else ""}</td></tr>')
+                      f'<td class="r">{n90}</td><td class="c">{"✓" if nr in angebots_nrn else '<span class="badge start">gekauft</span>' if nr in gekauft else ""}</td></tr>')
     uebersicht = ("<table><thead><tr><th>Karte</th><th class='r'>PokeInvest-Median</th><th class='r'>ggü. Vortag</th>"
                   "<th class='r'>PriceCharting</th><th class='r'>Letzter Verkauf</th><th class='r'>Verkäufe 90 T.</th>"
                   "<th class='c'>Angebotssuche</th></tr></thead><tbody>" + "".join(zeilen) + "</tbody></table>")

@@ -90,8 +90,11 @@
     if (!k) return;
     var v = k.verkaeufe.slice(0, ANZAHL);
     var stand = new Date(daten.stand);
+    var gekauft = (daten.gekauft || []).indexOf(karte.nr) >= 0;
     var kopf = '<div class="kopf"><span class="titel">#' + karte.nr + " " + esc(karte.name) +
-               ' · PSA 9 · Last sold</span><button class="x" title="Schließen">×</button></div>';
+               ' · PSA 9 · Last sold' + (gekauft ? ' <span style="font-weight:600;font-size:11px;background:#e8eaed;' +
+               'color:#5f6368;border-radius:9px;padding:1px 7px;margin-left:4px">bereits gekauft</span>' : "") +
+               '</span><button class="x" title="Schließen">×</button></div>';
     var teile = [];
 
     if (karte.grader && (karte.grader !== "PSA" || karte.grade !== "9")) {

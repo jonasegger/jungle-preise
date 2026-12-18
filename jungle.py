@@ -47,7 +47,8 @@ PREIS_GRADES = [("PSA", "8"), ("PSA", "9"), ("PSA", "10")]
 
 # Angebotssuche (eBay + Fanatics):
 ANGEBOT_GRADES = [("PSA", "9")]
-ANGEBOT_OHNE = {2, 14}          # Kartennummern ohne Angebotssuche: 2 Electrode, 14 Victreebel
+GEKAUFT = {1, 7, 11, 15}        # bereits gekauft: 1 Clefable, 7 Nidoqueen, 11 Snorlax, 15 Vileplume
+ANGEBOT_OHNE = {2, 14} | GEKAUFT  # ohne Angebotssuche: 2 Electrode, 14 Victreebel + gekaufte (Preise laufen weiter)
 VERGLEICH = "letzte_verkaeufe"  # Vergleichswert für Angebote:
                                 #   "letzte_verkaeufe" = Mittel der letzten VERGLEICH_ANZAHL PSA-9-Verkäufe
                                 #   "letzter_verkauf"  = nur der neueste bekannte Verkauf
@@ -1530,7 +1531,7 @@ def webseite_erzeugen(angebote, sets, fanatics_stand):
     import webseite
     karten = [(nr, name, f"{BASIS}/card/{kid}", pc_url(nr, name)) for nr, name, kid in KARTEN]
     vgl = vergleich_beschreibung()
-    webseite.bauen(SITE, karten=karten, angebots_nrn={k[0] for k in angebots_karten()},
+    webseite.bauen(SITE, karten=karten, angebots_nrn={k[0] for k in angebots_karten()}, gekauft=GEKAUFT,
                    preise=csv_lesen(), pc_werte=pc_csv_lesen(PC_CSV), verkaeufe=pc_csv_lesen(PC_VERKAEUFE_CSV),
                    angebote=angebote, verlauf=pc_csv_lesen(VERLAUF_CSV),
                    sets_angebote=sets, sets_verkauft=pc_csv_lesen(SETS_CSV),
@@ -1564,7 +1565,8 @@ def daten_json_schreiben(anzahl=10):
     (SITE / "daten.json").write_text(json.dumps({
         "stand": jetzt().isoformat(timespec="minutes"), "grade": "PSA 9",
         "kurse": {w: round(k, 6) for w in ("EUR", "CHF", "GBP") if (k := in_usd(1.0, w))},
-        "vergleich_anzahl": VERGLEICH_ANZAHL, "karten": karten}, ensure_ascii=False), encoding="utf-8")
+        "vergleich_anzahl": VERGLEICH_ANZAHL, "karten": karten,
+        "gekauft": sorted(GEKAUFT), "ohne_suche": sorted(ANGEBOT_OHNE)}, ensure_ascii=False), encoding="utf-8")
 
 
 def angebot_text(a):

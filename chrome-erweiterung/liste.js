@@ -38,13 +38,14 @@
     return { usd: u, bekannt: u != null };
   }
 
-  function balken(gruen, inhalt, tipp) {
+  function balken(gruen, inhalt, tipp, grau) {
     var d = document.createElement("div");
     d.className = "jls-balken";
     d.title = tipp;
-    d.style.cssText = "margin:4px 0 2px;padding:2px 7px;border-left:4px solid " + (gruen ? "#1e8e3e" : "#d93025") +
-      ";background:" + (gruen ? "rgba(30,142,62,.10)" : "rgba(217,48,37,.08)") +
-      ";font:600 11.5px/1.5 Arial,sans-serif;color:" + (gruen ? "#13652b" : "#a50e0e") +
+    var rand = grau ? "#9aa0a6" : gruen ? "#1e8e3e" : "#d93025";
+    d.style.cssText = "margin:4px 0 2px;padding:2px 7px;border-left:4px solid " + rand +
+      ";background:" + (grau ? "rgba(128,128,128,.10)" : gruen ? "rgba(30,142,62,.10)" : "rgba(217,48,37,.08)") +
+      ";font:600 11.5px/1.5 Arial,sans-serif;color:" + (grau ? "#5f6368" : gruen ? "#13652b" : "#a50e0e") +
       ";border-radius:3px;max-width:100%;box-sizing:border-box";
     d.textContent = inhalt;
     return d;
@@ -69,21 +70,23 @@
       proz = gesamt / k.median5 * 100;
       if (proz >= 100) gruende.push(proz.toFixed(0) + " % vom Median");
     }
-    var gruen = gruende.length === 0;
+    var gekauft = (daten.gekauft || []).indexOf(kr.nr) >= 0;
+    var gruen = gruende.length === 0 && !gekauft;
     var kopf = "#" + kr.nr + " " + kr.name + (kr.grader ? " · " + kr.grader + " " + kr.grade : "");
     var preisTeil = proz != null
       ? " · " + geld(gesamt) + (versand.bekannt ? "" : " (+ Versand?)") + " = " + proz.toFixed(0) + " %" +
         " (Median " + geld(k.median5) + ")" + (auktion ? " · Gebot" : "") +
         (preisRoh && preisRoh.waehrung !== "USD" ? " · aus " + preisRoh.waehrung + " umgerechnet" : "")
       : "";
-    var inhalt = (gruen ? "✓ " : "✗ ") + kopf + preisTeil +
+    var inhalt = (gekauft ? "● " : gruen ? "✓ " : "✗ ") + kopf + (gekauft ? " · bereits gekauft" : "") + preisTeil +
                  (gruen ? "" : " — " + gruende.filter(function (g) { return !/% vom Median/.test(g); }).join(", "))
                    .replace(/ — $/, "");
     var tipp = gruen ? "Alle Kriterien erfüllt: Jungle 1st Edition Holo, PSA 9, Preis inkl. Versand unter dem " +
                        "Median der letzten 5 Verkäufe."
                      : "Nicht erfüllt: " + gruende.join(", ");
     var ziel = el.querySelector(".s-item__title, .s-card__title");
-    var b = balken(gruen, inhalt, tipp);
+    if (gekauft) tipp = "Diese Karte hast du bereits gekauft – nicht mehr auf der Suchliste.";
+    var b = balken(gruen, inhalt, tipp, gekauft);
     if (ziel && ziel.parentElement) ziel.parentElement.insertBefore(b, ziel.nextSibling);
     else el.insertBefore(b, el.firstChild);
   }
