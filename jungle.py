@@ -992,6 +992,10 @@ def karte_falsch(titel, nr):
         return True
     if any(w in t for w in TITEL_AUSSCHLUSS):
         return True
+    # versiegelte Booster-Packs (z. B. "Scyther Pack PSA 9" = Pack mit Scyther-Motiv), aber "pack fresh" ist ok
+    if re.search(r"\bbooster\b", t) or (re.search(r"\bpacks?\b(?!\s*-?\s*fresh)", t)
+                                         and not re.search(r"(from|out of|fresh)\s+(the\s+|a\s+)?pack", t)):
+        return True
     if any(re.search(name_muster(n2), t) for nr2, n2, _ in KARTEN if nr2 != nr):
         return True                        # mehrere Karten im Titel -> Paket/Lot
     nummern = (re.findall(r"(?<!\d)0?(\d{1,2})\s*/\s*64(?!\d)", t) + re.findall(r"#\s*0?(\d{1,2})\b", t)
