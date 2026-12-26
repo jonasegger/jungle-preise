@@ -3,7 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       set: {description: "PriceCharting-Set (z. B. pokemon-team-rocket-1st-edition)", required: true,
-            default: "pokemon-team-rocket-1st-edition"}
+            default: "pokemon-team-rocket"}
+      tcg_set: {description: "Set-ID bei pokemontcg.io (Team Rocket = base5)", required: true, default: "base5"}
 permissions:
   contents: read
 jobs:
@@ -16,6 +17,7 @@ jobs:
       - run: pip install -r requirements.txt
       - env:
           SET: ${{ inputs.set }}
-        run: python set_preis.py "$SET"
+          TCG: ${{ inputs.tcg_set }}
+        run: python set_preis.py "$SET" "$TCG"
       - uses: actions/upload-artifact@v4
         with: {name: set-preis, path: set_preis.csv}

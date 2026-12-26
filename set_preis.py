@@ -18,28 +18,38 @@ import jungle as j
 NICHT_KARTE = ("booster", "box", "pack", "theme deck", "deck", "blister", "tin", "bundle", "case", "sealed")
 
 
-def karten_links(session, slug):
-    links, cursor = {}, 0
-    for _ in range(10):
-        url = f"{j.PC_BASIS}/console/{slug}" + (f"?cursor={cursor}" if cursor else "")
-        r = session.get(url, timeout=30)
-        r.raise_for_status()
-        soup = BeautifulSoup(r.text, "html.parser")
-        neu = 0
-        for a in soup.select(f'a[href*="/game/{slug}/"]'):
-            href = a["href"].split("?")[0]
-            if not href.startswith("http"):
-                href = j.PC_BASIS + href
-            name = " ".join(a.get_text(" ", strip=True).split())
-            if href not in links and name:
-                links[href] = name
-                neu += 1
-        print(f"Set-Seite cursor={cursor}: {neu} neue Links (gesamt {len(links)})")
-        if neu == 0:
-            break
-        cursor = len(links)
-        time.sleep(j.PC_PAUSE)
-    return links
+def karten_links(session, slug, tcg_set):
+    """Kartenliste: zuerst die PriceCharting-Set-Seite, falls gesperrt aus der freien Pokémon-TCG-API."""
+    try:
+        r = session.get(f"{j.PC_BASIS}/console/{slug}", timeout=30)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "html.parser")
+            links = {}
+            for a in soup.select(f'a[href*="/game/{slug}/"]'):
+                href = a["href"].split("?")[0]
+                links[href if href.startswith("http") else j.PC_BASIS + href] = " ".join(a.get_text(" ", strip=True).split())
+            if len(links) > 60:
+                return {h: [h] for h in links}, {h: n for h, n in links.items()}
+        print(f"PriceCharting-Set-Seite: HTTP {r.status_code} -> Kartenliste aus der Pokémon-TCG-API")
+    except requests.RequestException as e:
+        print(f"PriceCharting-Set-Seite: {e} -> Kartenliste aus der Pokémon-TCG-API")
+    r = requests.get("https://api.pokemontcg.io/v2/cards", timeout=60,
+                     params={"q": f"set.id:{tcg_set}", "pageSize": 250, "select": "name,number"})
+    r.raise_for_status()
+    karten = sorted(r.json()["data"], key=lambda k: int(re.sub(r"\D", "", k["number"]) or 0))
+    print(f"Pokémon-TCG-API: {len(karten)} Karten im Set {tcg_set}")
+    urls, namen = {}, {}
+    for k in karten:
+        nr, name = k["number"], k["name"]
+        varianten = []
+        for nm in (name.replace("'", ""), name):
+            sl = re.sub(r"[^a-z0-9]+", "-", nm.lower().replace("é", "e")).strip("-")
+            u = f"{j.PC_BASIS}/game/{slug}/{sl}-1st-edition-{nr}"   # nur 1st-Edition-Seiten
+            if u not in varianten:
+                varianten.append(u)
+        key = f"#{nr} {name}"
+        urls[key], namen[key] = varianten, f"{name} #{nr}"
+    return urls, namen
 
 
 def nummer(name, href):
@@ -53,18 +63,29 @@ def main():
     s.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                                     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
                       "Accept-Language": "en-US,en;q=0.9"})   # gleiche Kopfzeilen wie der tägliche Lauf
-    links = karten_links(s, slug)
-    karten = {h: n for h, n in links.items() if not any(w in n.lower() for w in NICHT_KARTE)}
-    weg = sorted(set(links) - set(karten))
-    print(f"\n{len(karten)} Karten, {len(weg)} andere Produkte ausgelassen: {[links[h] for h in weg]}\n")
+    tcg_set = sys.argv[2] if len(sys.argv) > 2 else "base5"
+    urls, namen = karten_links(s, slug, tcg_set)
+    karten = {k: n for k, n in namen.items() if not any(w in n.lower() for w in NICHT_KARTE)}
+    print(f"{len(karten)} Karten\n")
 
     zeilen = []
-    for href, name in sorted(karten.items(), key=lambda x: (nummer(x[1], x[0]), x[1])):
-        try:
-            d = j.pc_seite_lesen(s, href)
-        except Exception as e:  # noqa: BLE001
-            print(f"FEHLER {name}: {e}")
-            d = {"psa9": None, "psa10": None, "verkaeufe": []}
+    for key, name in sorted(karten.items(), key=lambda x: (nummer(x[1], x[0]), x[1])):
+        d, href = {"psa9": None, "psa10": None, "verkaeufe": []}, ""
+        for u in urls[key]:
+            try:
+                d, href = j.pc_seite_lesen(s, u), u
+                break
+            except requests.HTTPError as e:
+                if e.response is None or e.response.status_code != 404:
+                    print(f"FEHLER {name}: {e}")
+                    break
+            except Exception as e:  # noqa: BLE001
+                print(f"FEHLER {name}: {e}")
+                break
+            finally:
+                time.sleep(j.PC_PAUSE)
+        if not href:
+            print(f"NICHT GEFUNDEN {name}: {urls[key][0]}")
         v = d["verkaeufe"]
         m5 = st.median([x["preis"] for x in v[:5]]) if v else None
         letzt = v[0] if v else {}
@@ -74,7 +95,6 @@ def main():
                        "PSA10_Wert_USD": d["psa10"], "Link": href})
         print(f"#{zeilen[-1]['Nr']:<3} {name[:38]:<38} PSA9 {j.geld(d['psa9']) if d['psa9'] else '-':>11}"
               f"  Med5 {j.geld(m5) if m5 else '-':>11}  ({len(v)} Verk., letzter {letzt.get('datum', '-')})")
-        time.sleep(j.PC_PAUSE)
 
     with open("set_preis.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(zeilen[0]), delimiter=";")
