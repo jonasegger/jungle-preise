@@ -33,10 +33,11 @@ def karten_links(session, slug, tcg_set):
         print(f"PriceCharting-Set-Seite: HTTP {r.status_code} -> Kartenliste aus der Pokémon-TCG-API")
     except requests.RequestException as e:
         print(f"PriceCharting-Set-Seite: {e} -> Kartenliste aus der Pokémon-TCG-API")
-    r = requests.get("https://api.pokemontcg.io/v2/cards", timeout=60,
-                     params={"q": f"set.id:{tcg_set}", "pageSize": 250, "select": "name,number"})
+    # Kartendaten der Pokémon-TCG-API, als JSON auf GitHub (zuverlässiger als api.pokemontcg.io)
+    r = requests.get(f"https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/cards/en/{tcg_set}.json",
+                     timeout=60)
     r.raise_for_status()
-    karten = sorted(r.json()["data"], key=lambda k: int(re.sub(r"\D", "", k["number"]) or 0))
+    karten = sorted(r.json(), key=lambda k: int(re.sub(r"\D", "", k["number"]) or 0))
     print(f"Pokémon-TCG-API: {len(karten)} Karten im Set {tcg_set}")
     urls, namen = {}, {}
     for k in karten:
