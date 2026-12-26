@@ -43,8 +43,8 @@ def karten_links(session, slug, tcg_set):
     for k in karten:
         nr, name = k["number"], k["name"]
         varianten = []
-        for nm in (name.replace("'", ""), name):
-            sl = re.sub(r"[^a-z0-9]+", "-", nm.lower().replace("é", "e")).strip("-")
+        for nm in (name.replace("'", ""), name.replace("'", "%27"), name):
+            sl = re.sub(r"[^a-z0-9%]+", "-", nm.lower().replace("é", "e")).strip("-")
             u = f"{j.PC_BASIS}/game/{slug}/{sl}-1st-edition-{nr}"   # nur 1st-Edition-Seiten
             if u not in varianten:
                 varianten.append(u)
@@ -66,7 +66,8 @@ def main():
                       "Accept-Language": "en-US,en;q=0.9"})   # gleiche Kopfzeilen wie der tägliche Lauf
     tcg_set = sys.argv[2] if len(sys.argv) > 2 else "base5"
     urls, namen = karten_links(s, slug, tcg_set)
-    karten = {k: n for k, n in namen.items() if not any(w in n.lower() for w in NICHT_KARTE)}
+    karten = {k: n for k, n in namen.items()
+              if not any(re.search(rf"\b{w}\b", n.lower()) for w in NICHT_KARTE)}   # "Dratini" ist kein "tin"
     print(f"{len(karten)} Karten\n")
 
     zeilen = []
@@ -77,7 +78,8 @@ def main():
                 d, href = j.pc_seite_lesen(s, u), u
                 break
             except requests.HTTPError as e:
-                if e.response is None or e.response.status_code != 404:
+                # unbekannte Adresse: PriceCharting leitet auf die (gesperrte) Suche um -> nächste Variante
+                if e.response is None or (e.response.status_code != 404 and "search-products" not in e.response.url):
                     print(f"FEHLER {name}: {e}")
                     break
             except Exception as e:  # noqa: BLE001
