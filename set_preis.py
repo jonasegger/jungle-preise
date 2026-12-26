@@ -50,7 +50,9 @@ def nummer(name, href):
 def main():
     slug = sys.argv[1] if len(sys.argv) > 1 else "pokemon-team-rocket-1st-edition"
     s = requests.Session()
-    s.headers["User-Agent"] = "Mozilla/5.0 (preisvergleich; einmalig)"
+    s.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                      "Accept-Language": "en-US,en;q=0.9"})   # gleiche Kopfzeilen wie der tägliche Lauf
     links = karten_links(s, slug)
     karten = {h: n for h, n in links.items() if not any(w in n.lower() for w in NICHT_KARTE)}
     weg = sorted(set(links) - set(karten))
