@@ -1,0 +1,21 @@
+name: Set-Preis PSA 9 (einmalig)
+on:
+  workflow_dispatch:
+    inputs:
+      set: {description: "PriceCharting-Set (z. B. pokemon-team-rocket-1st-edition)", required: true,
+            default: "pokemon-team-rocket-1st-edition"}
+permissions:
+  contents: read
+jobs:
+  preis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - env:
+          SET: ${{ inputs.set }}
+        run: python set_preis.py "$SET"
+      - uses: actions/upload-artifact@v4
+        with: {name: set-preis, path: set_preis.csv}

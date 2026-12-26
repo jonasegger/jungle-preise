@@ -1,0 +1,108 @@
+"""Einmalige Preisermittlung eines kompletten Sets in PSA 9 über PriceCharting (gleiches Tooling wie jungle.py).
+
+Aufruf:  python set_preis.py pokemon-team-rocket-1st-edition
+Liest die Set-Seite (alle Karten), dann jede Kartenseite: PSA-9-Wert + PSA-9-Einzelverkäufe.
+"""
+import csv
+import os
+import re
+import statistics as st
+import sys
+import time
+
+import requests
+from bs4 import BeautifulSoup
+
+import jungle as j
+
+NICHT_KARTE = ("booster", "box", "pack", "theme deck", "deck", "blister", "tin", "bundle", "case", "sealed")
+
+
+def karten_links(session, slug):
+    links, cursor = {}, 0
+    for _ in range(10):
+        url = f"{j.PC_BASIS}/console/{slug}" + (f"?cursor={cursor}" if cursor else "")
+        r = session.get(url, timeout=30)
+        r.raise_for_status()
+        soup = BeautifulSoup(r.text, "html.parser")
+        neu = 0
+        for a in soup.select(f'a[href*="/game/{slug}/"]'):
+            href = a["href"].split("?")[0]
+            if not href.startswith("http"):
+                href = j.PC_BASIS + href
+            name = " ".join(a.get_text(" ", strip=True).split())
+            if href not in links and name:
+                links[href] = name
+                neu += 1
+        print(f"Set-Seite cursor={cursor}: {neu} neue Links (gesamt {len(links)})")
+        if neu == 0:
+            break
+        cursor = len(links)
+        time.sleep(j.PC_PAUSE)
+    return links
+
+
+def nummer(name, href):
+    m = re.search(r"#\s*(\d+)", name) or re.search(r"-(\d+)$", href)
+    return int(m.group(1)) if m else 999
+
+
+def main():
+    slug = sys.argv[1] if len(sys.argv) > 1 else "pokemon-team-rocket-1st-edition"
+    s = requests.Session()
+    s.headers["User-Agent"] = "Mozilla/5.0 (preisvergleich; einmalig)"
+    links = karten_links(s, slug)
+    karten = {h: n for h, n in links.items() if not any(w in n.lower() for w in NICHT_KARTE)}
+    weg = sorted(set(links) - set(karten))
+    print(f"\n{len(karten)} Karten, {len(weg)} andere Produkte ausgelassen: {[links[h] for h in weg]}\n")
+
+    zeilen = []
+    for href, name in sorted(karten.items(), key=lambda x: (nummer(x[1], x[0]), x[1])):
+        try:
+            d = j.pc_seite_lesen(s, href)
+        except Exception as e:  # noqa: BLE001
+            print(f"FEHLER {name}: {e}")
+            d = {"psa9": None, "psa10": None, "verkaeufe": []}
+        v = d["verkaeufe"]
+        m5 = st.median([x["preis"] for x in v[:5]]) if v else None
+        letzt = v[0] if v else {}
+        zeilen.append({"Nr": nummer(name, href), "Karte": name, "PSA9_Wert_USD": d["psa9"],
+                       "Median_letzte5_USD": m5, "Anzahl_Verkaeufe": len(v),
+                       "Letzter_Verkauf": letzt.get("datum", ""), "Letzter_Preis_USD": letzt.get("preis"),
+                       "PSA10_Wert_USD": d["psa10"], "Link": href})
+        print(f"#{zeilen[-1]['Nr']:<3} {name[:38]:<38} PSA9 {j.geld(d['psa9']) if d['psa9'] else '-':>11}"
+              f"  Med5 {j.geld(m5) if m5 else '-':>11}  ({len(v)} Verk., letzter {letzt.get('datum', '-')})")
+        time.sleep(j.PC_PAUSE)
+
+    with open("set_preis.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(zeilen[0]), delimiter=";")
+        w.writeheader()
+        w.writerows(zeilen)
+
+    def summe(feld):
+        werte = [z[feld] for z in zeilen if z[feld]]
+        return sum(werte), len(werte)
+
+    s9, n9 = summe("PSA9_Wert_USD")
+    s5, n5 = summe("Median_letzte5_USD")
+    s10, n10 = summe("PSA10_Wert_USD")
+    # Kombiniert: Median der letzten 5 Verkäufe, sonst PriceCharting-Wert
+    komb = [z["Median_letzte5_USD"] or z["PSA9_Wert_USD"] for z in zeilen]
+    sk, nk = sum(x for x in komb if x), sum(1 for x in komb if x)
+    top = sorted(zeilen, key=lambda z: -(z["Median_letzte5_USD"] or z["PSA9_Wert_USD"] or 0))[:10]
+    fehlen = [z["Karte"] for z in zeilen if not (z["Median_letzte5_USD"] or z["PSA9_Wert_USD"])]
+    txt = [f"## {slug}: {len(zeilen)} Karten in PSA 9", "",
+           f"- Summe PriceCharting-PSA-9-Werte: **{j.geld(s9)}** ({n9} Karten mit Wert)",
+           f"- Summe Median letzte 5 PSA-9-Verkäufe: **{j.geld(s5)}** ({n5} Karten mit Verkäufen)",
+           f"- Kombiniert (Median letzte 5, sonst Wert): **{j.geld(sk)}** ({nk} Karten)",
+           f"- Zum Vergleich PSA 10: {j.geld(s10)} ({n10} Karten)",
+           f"- Ohne Preis: {', '.join(fehlen) or 'keine'}", "", "Teuerste 10:"]
+    txt += [f"- {z['Karte']}: {j.geld(z['Median_letzte5_USD'] or z['PSA9_Wert_USD'])}" for z in top]
+    print("\n" + "\n".join(txt))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write("\n".join(txt) + "\n")
+
+
+if __name__ == "__main__":
+    main()
