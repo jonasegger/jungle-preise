@@ -544,6 +544,11 @@ def verkauf_karte(titel, card_number=None, grader=None, grade=None, sprache=None
         return None
     if sprache and str(sprache).lower() not in ("en", "english", "eng"):
         return None
+    # anderer Grade ausdrücklich im Titel (z. B. "PSA 5") -> nie PSA 9
+    g = re.search(r"\bpsa(?![a-z])\s*(?:gem\s*mint|mint|nm-?mt|ex-?mt|vg-?ex|ex|good|vg)?\s*(\d{1,2}(?:\.5)?)(?![\d.])", t)
+    if g and g.group(1) != "9":
+        return None
+    ohne_grade = grade in (None, "")
     nummer = None
     m = re.match(r"\s*0?(\d{1,2})\b", str(card_number or ""))
     if m:
@@ -551,7 +556,7 @@ def verkauf_karte(titel, card_number=None, grader=None, grade=None, sprache=None
     for nr, name, _ in KARTEN:
         if nummer is not None and nummer != nr:
             continue
-        if grader is None:
+        if grader is None or ohne_grade:   # Grade unbekannt -> "PSA 9" muss im Titel stehen
             if titel_passt(titel, nr, name, "PSA", "9"):
                 return nr, name
         elif karte_passt(titel, nr, name):
@@ -559,7 +564,19 @@ def verkauf_karte(titel, card_number=None, grader=None, grade=None, sprache=None
     return None
 
 
+VERKAEUFE_GESPERRT = DATEN / "verkaeufe_gesperrt.txt"   # von Hand aussortierte Verkäufe (eine ID pro Zeile)
+
+
+def gesperrte_verkaeufe():
+    try:
+        return {z.split("#")[0].strip() for z in VERKAEUFE_GESPERRT.read_text(encoding="utf-8").splitlines()} - {""}
+    except FileNotFoundError:
+        return set()
+
+
 def verkaeufe_speichern(neu, quelle_name):
+    gesperrt = gesperrte_verkaeufe()
+    neu = [z for z in neu if z[10] not in gesperrt]
     neu.sort(key=lambda x: x[0])
     pc_csv_anhaengen(PC_VERKAEUFE_CSV, PC_VERKAUF_SPALTEN, neu)
     for x in neu:
@@ -1014,7 +1031,7 @@ def titel_passt(titel, nr, name, grader, grade):
     if not karte_passt(titel, nr, name):
         return False
     t, g = titel.lower(), grader.lower()
-    if not re.search(rf"\b{g}\b[^\d]{{0,15}}{re.escape(grade)}(?!\.\d|\d)", t):
+    if not re.search(rf"\b{g}(?![a-z])[^\d]{{0,15}}{re.escape(grade)}(?!\.\d|\d)", t):   # auch "PSA9"
         return False
     if any(re.search(rf"\b{a}\b", t) for a in ANDERE_GRADER if a != g):
         return False

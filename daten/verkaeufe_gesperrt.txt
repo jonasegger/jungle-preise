@@ -1,0 +1,5 @@
+# Verkäufe, die fälschlich als Jungle 1st Edition Holo PSA 9 erkannt wurden (ID # Grund)
+ebay-801021407089  # Vaporeon $150, 27.12.: PSA 5, Titel ohne Grade
+ebay-860033867408  # Jolteon $550, 28.12.: Titel "PSA Graded" ohne Grade
+ebay-960254811232  # Victreebel $405, 08.12.: Titel "PSA Cert" ohne Grade
+ebay-880019776804  # Scyther $800, 17.10.: versiegeltes Booster-Pack, keine Karte
