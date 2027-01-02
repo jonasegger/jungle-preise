@@ -57,7 +57,8 @@ VERGLEICH_ANZAHL = 5            # bei "letzte_verkaeufe": so viele der neuesten 
 VERGLEICH_MITTEL = "median"     # "median" (robust gegen Ausreißer) oder "durchschnitt"
 # Alle drei lassen sich ohne Code-Änderung überschreiben: GitHub -> Settings -> Secrets and variables
 # -> Actions -> Reiter "Variables": VERGLEICH, VERGLEICH_ANZAHL, VERGLEICH_MITTEL
-MELDEN_UNTER_PROZENT = 100      # Issue nur für Angebote UNTER diesem % des Vergleichswerts
+MELDEN_UNTER_PROZENT = 100      # Issue für Auktionen UNTER diesem % des Vergleichswerts
+SOFORTKAUF_MELDEN_UNTER_PROZENT = 86   # Issue für Sofortkauf-Angebote nur UNTER diesem % des Vergleichswerts
 ANZEIGEN_BIS_PROZENT = 110      # Zusammenfassung zeigt Angebote bis zu diesem % des Vergleichswerts
 AUKTION_MELDEN_STUNDEN = 24     # Auktionen nur melden, wenn sie innerhalb dieser Stunden enden
 
@@ -1387,7 +1388,7 @@ def meldewuerdig(a):
             return False
         rest = (ende - jetzt()).total_seconds() / 3600
         return 0 < rest <= AUKTION_MELDEN_STUNDEN
-    return True
+    return a["prozent"] < SOFORTKAUF_MELDEN_UNTER_PROZENT
 
 
 # ------------------------------------------------------------------ 2. Angebote
@@ -1679,8 +1680,9 @@ def melden(angebote, sets=()):
     grenze = (f"unter dem Vergleichswert ({vergleich_beschreibung()})" if MELDEN_UNTER_PROZENT == 100
               else f"unter {MELDEN_UNTER_PROZENT} % des Vergleichswerts ({vergleich_beschreibung()})")
     anzahl = "1 neues Angebot" if len(neu) == 1 else f"{len(neu)} neue Angebote"
-    text = (f"{anzahl} {grenze} ({jetzt().strftime('%d.%m.%Y %H:%M')}).\n"
-            f"Auktionen nur, wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n") if neu else ""
+    text = (f"{anzahl} ({jetzt().strftime('%d.%m.%Y %H:%M')}), Vergleichswert = {vergleich_beschreibung()}:\n"
+            f"Sofortkauf unter {SOFORTKAUF_MELDEN_UNTER_PROZENT} %, Auktionen unter {MELDEN_UNTER_PROZENT} %, "
+            f"wenn sie in den nächsten {AUKTION_MELDEN_STUNDEN} Stunden enden.\n\n") if neu else ""
     pc_werte = pc_werte_laden()
     neu.sort(key=lambda a: (not a.get("auktion"), a.get("ende_dt") or jetzt(), a["prozent"] or 0))
     for a in neu:

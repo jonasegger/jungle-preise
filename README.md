@@ -82,7 +82,8 @@ Alles steht oben in [`jungle.py`](jungle.py) im Block **EINSTELLUNGEN** (auf Git
 | `VERGLEICH` | Vergleichswert: `letzte_verkaeufe` (Mittel der letzten X Verkäufe, Standard), `letzter_verkauf`, `median` (PokeInvest) oder `pricecharting` |
 | `VERGLEICH_ANZAHL` | X = wie viele der neuesten PSA-9-Verkäufe (Standard 5) |
 | `VERGLEICH_MITTEL` | `median` (Standard, robust gegen Ausreißer) oder `durchschnitt` |
-| `MELDEN_UNTER_PROZENT` | Meldung (Issue/Webseite) nur für Angebote unter diesem % des Vergleichswerts (100 = günstiger als der letzte Verkauf) |
+| `SOFORTKAUF_MELDEN_UNTER_PROZENT` | Issue für neue Sofortkauf-Angebote nur unter diesem % des Vergleichswerts (86) |
+| `MELDEN_UNTER_PROZENT` | Issue für Auktionen unter diesem % des Vergleichswerts (100), wenn sie innerhalb von `AUKTION_MELDEN_STUNDEN` enden |
 | `AUKTION_MELDEN_STUNDEN` | Auktionen nur melden, wenn sie in dieser Zeit enden (jetzt 24 Stunden) |
 | `EBAY_MARKT` / `EBAY_LIEFERLAND` | z. B. `"EBAY_DE"` bzw. `"DE"` für Lieferung nach Deutschland |
 | `COMPS_AKTIV` / `CARDAPI_AKTIV` | neue Verkäufe von CompsAPI / The Card API an/aus; Suchbegriff in `VERKAEUFE_SUCHE` |
